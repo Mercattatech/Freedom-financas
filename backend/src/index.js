@@ -19,6 +19,9 @@ app.use('/api/webhooks/whatsapp', express.json({
 app.use(cors());
 app.use(express.json());
 
+// Evita que sondas OAuth/MCP (/.well-known/*) recebam index.html (200) em vez de 404
+app.use('/.well-known', (req, res) => res.status(404).json({ error: 'not_found' }));
+
 // Basic health check route
 app.get('/api/health', (req, res) => {
   res.json({ status: 'ok', message: 'Freedom API is running' });
@@ -72,7 +75,7 @@ if (fs.existsSync(frontendPath)) {
 
   // Catch-all route to serve a aplicação React
   app.use((req, res, next) => {
-    if (req.path.startsWith('/api') || req.path.startsWith('/uploads')) {
+    if (req.path.startsWith('/api') || req.path.startsWith('/uploads') || req.path.startsWith('/.well-known')) {
       return res.status(404).json({ error: 'Endpoint não encontrado' });
     }
     res.sendFile(path.join(frontendPath, 'index.html'));
