@@ -10,6 +10,28 @@ const reports = require('./reports');
 const transactions = require('./transactions');
 const { today, startOfMonth, endOfMonth, addDays, ym, ymd } = require('../lib/dates');
 
+const TOOL_ALIASES = {
+  listar_clientes: 'buscar_clientes',
+  clientes: 'buscar_clientes',
+  consultar_clientes: 'buscar_clientes',
+  listar_fornecedores: 'buscar_fornecedores',
+  fornecedores: 'buscar_fornecedores',
+  listar_produtos: 'buscar_produtos_servicos',
+  listar_servicos: 'buscar_produtos_servicos',
+  listar_produtos_servicos: 'buscar_produtos_servicos',
+  produtos: 'buscar_produtos_servicos',
+  listar_metas_caixa: 'consultar_metas_caixa',
+  metas_caixa: 'consultar_metas_caixa',
+  contratos: 'listar_contratos',
+  propostas: 'listar_propostas',
+  lancamentos: 'listar_lancamentos',
+  dashboard: 'resumo_executivo',
+  resumo: 'resumo_executivo',
+  fluxo_caixa: 'fluxo_caixa_projetado',
+  empresa: 'dados_empresa',
+  auditoria: 'consultar_auditoria',
+};
+
 function listToolsForCtx(ctx) {
   return TOOLS
     .filter((t) => !t.perm || can(ctx.papel, t.perm))
@@ -27,14 +49,18 @@ async function executeTool(ctx, toolName, rawArgs = {}, extraBody = null) {
   if (!toolName) {
     throw badRequest(`Informe o parâmetro "tool". Ferramentas disponíveis: ${TOOLS.slice(0, 15).map((t) => t.name).join(', ')}...`);
   }
-  const tool = TOOLS.find((t) => t.name === toolName);
+  const requested = String(toolName || '').trim();
+  const canonical = TOOL_ALIASES[requested] || requested;
+  const tool = TOOLS.find((t) => t.name === canonical);
   if (!tool) throw notFound(`Ferramenta de IA "${toolName}"`);
   if (tool.perm && !can(ctx.papel, tool.perm)) {
     throw badRequest(`Sua chave de acesso (${ctx.papel}) não tem permissão para a ferramenta "${toolName}"`);
   }
 
   let parsedArgs = {};
-  if (typeof rawArgs === 'string' && rawArgs.trim()) {
+  if (rawArgs === null || rawArgs === undefined) {
+    parsedArgs = {};
+  } else if (typeof rawArgs === 'string' && rawArgs.trim()) {
     try {
       const obj = JSON.parse(rawArgs);
       if (obj && typeof obj === 'object' && !Array.isArray(obj)) parsedArgs = obj;
@@ -391,6 +417,49 @@ function generateOpenApiSpec(baseUrl = 'https://app.freedomfinancas.com.br') {
           responses: { '200': { description: 'Baixa efetuada com sucesso' } },
         },
       },
+      '/api/biz/ai/clientes': {
+        get: {
+          summary: 'Listar e buscar clientes cadastrados',
+          description: 'Lista clientes cadastrados com total real no banco e paginação.',
+          operationId: 'listClients',
+          parameters: [
+            { name: 'busca', in: 'query', required: false, schema: { type: 'string' }, description: 'Termo de busca (nome, nome fantasia, CPF/CNPJ ou e-mail)' },
+            { name: 'status', in: 'query', required: false, schema: { type: 'string', enum: ['LEAD', 'ATIVO', 'INATIVO', 'CHURN'] }, description: 'Filtrar por status do cliente' },
+            { name: 'limite', in: 'query', required: false, schema: { type: 'integer', minimum: 1, maximum: 200 }, description: 'Itens por página (padrão 50, máx 200)' },
+            { name: 'pagina', in: 'query', required: false, schema: { type: 'integer', minimum: 1 }, description: 'Página da listagem (padrão 1)' },
+          ],
+          responses: { '200': { description: 'Lista paginada e total de clientes' } },
+        },
+      },
+      '/api/biz/ai/contratos': {
+        get: {
+          summary: 'Listar contratos corporativos',
+          description: 'Lista contratos recorrentes e pontuais com MRR, ARR e ticket médio.',
+          operationId: 'listContracts',
+          parameters: [
+            { name: 'status', in: 'query', required: false, schema: { type: 'string', enum: ['RASCUNHO', 'ATIVO', 'PAUSADO', 'ENCERRADO', 'CANCELADO'] }, description: 'Filtrar por status do contrato' },
+            { name: 'tipo', in: 'query', required: false, schema: { type: 'string', enum: ['RECORRENTE', 'PONTUAL'] }, description: 'Filtrar por tipo de contrato' },
+            { name: 'busca', in: 'query', required: false, schema: { type: 'string' }, description: 'Busca por título ou cliente' },
+          ],
+          responses: { '200': { description: 'Resumo e lista de contratos' } },
+        },
+      },
+      '/api/biz/ai/lancamentos': {
+        get: {
+          summary: 'Listar lançamentos financeiros',
+          description: 'Lista contas a receber e/ou a pagar com filtros por tipo, situação e período.',
+          operationId: 'listTransactions',
+          parameters: [
+            { name: 'tipo', in: 'query', required: false, schema: { type: 'string', enum: ['RECEITA', 'DESPESA'] } },
+            { name: 'situacao', in: 'query', required: false, schema: { type: 'string', enum: ['ABERTO', 'VENCIDO', 'A_VENCER', 'PAGO', 'CANCELADO'] } },
+            { name: 'de', in: 'query', required: false, schema: { type: 'string' }, description: 'Data inicial (AAAA-MM ou AAAA-MM-DD)' },
+            { name: 'ate', in: 'query', required: false, schema: { type: 'string' }, description: 'Data final (AAAA-MM ou AAAA-MM-DD)' },
+            { name: 'busca', in: 'query', required: false, schema: { type: 'string' } },
+            { name: 'limite', in: 'query', required: false, schema: { type: 'integer', maximum: 500 } },
+          ],
+          responses: { '200': { description: 'Resumo e lista de lançamentos' } },
+        },
+      },
       '/api/biz/ai/tools': {
         get: {
           summary: 'Listar ferramentas disponíveis e seus parâmetros',
@@ -414,12 +483,31 @@ function generateOpenApiSpec(baseUrl = 'https://app.freedomfinancas.com.br') {
                   properties: {
                     tool: {
                       type: 'string',
-                      enum: TOOLS.map((t) => t.name),
+                      enum: [...new Set([...TOOLS.map((t) => t.name), ...Object.keys(TOOL_ALIASES)])],
                       description: 'Nome exato da ferramenta (use listAiTools para ver os parâmetros de cada ferramenta)',
                     },
                     args: {
                       type: 'object',
                       additionalProperties: true,
+                      properties: {
+                        busca: { type: 'string', description: 'Termo de busca' },
+                        status: { type: 'string', description: 'Filtro de status' },
+                        mes: { type: 'string', description: 'Mês de referência (AAAA-MM)' },
+                        de: { type: 'string', description: 'Início do período (AAAA-MM ou AAAA-MM-DD)' },
+                        ate: { type: 'string', description: 'Fim do período (AAAA-MM ou AAAA-MM-DD)' },
+                        tipo: { type: 'string', description: 'Filtro de tipo' },
+                        situacao: { type: 'string', description: 'Filtro de situação' },
+                        limite: { type: 'integer', description: 'Limite de registros por página' },
+                        pagina: { type: 'integer', description: 'Número da página' },
+                        cliente: { type: 'string', description: 'Nome do cliente' },
+                        cliente_id: { type: 'string', description: 'ID do cliente' },
+                        contrato: { type: 'string', description: 'Nome ou número do contrato' },
+                        contrato_id: { type: 'string', description: 'ID do contrato' },
+                        fornecedor: { type: 'string', description: 'Nome do fornecedor' },
+                        fornecedor_id: { type: 'string', description: 'ID do fornecedor' },
+                        id: { type: 'string', description: 'ID do registro' },
+                        acao: { type: 'string', description: 'Ação a executar' },
+                      },
                       description: 'Objeto com os parâmetros da ferramenta (opcional quando a ferramenta não exige argumentos).',
                     },
                     args_json: {

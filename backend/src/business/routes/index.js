@@ -121,6 +121,25 @@ function createBizRouter() {
   // ── Inteligência Artificial (ChatGPT Actions & Claude Direct API) ──
   r.get('/ai/dashboard', ah(async (req, res) => res.json(await aiBridge.getAiDashboard(req.ctx, req.query))));
   r.get('/ai/tools', ah(async (req, res) => res.json(aiBridge.listToolsForCtx(req.ctx))));
+  r.get('/ai/clientes', ah(async (req, res) => res.json(await aiBridge.executeTool(req.ctx, 'buscar_clientes', {
+    busca: req.query.busca || undefined,
+    status: req.query.status || undefined,
+    limite: req.query.limite ? Number(req.query.limite) : undefined,
+    pagina: req.query.pagina ? Number(req.query.pagina) : undefined,
+  }))));
+  r.get('/ai/contratos', ah(async (req, res) => res.json(await aiBridge.executeTool(req.ctx, 'listar_contratos', {
+    status: req.query.status || undefined,
+    tipo: req.query.tipo || undefined,
+    busca: req.query.busca || undefined,
+  }))));
+  r.get('/ai/lancamentos', ah(async (req, res) => res.json(await aiBridge.executeTool(req.ctx, 'listar_lancamentos', {
+    tipo: req.query.tipo || undefined,
+    situacao: req.query.situacao || undefined,
+    de: req.query.de || undefined,
+    ate: req.query.ate || undefined,
+    busca: req.query.busca || undefined,
+    limite: req.query.limite ? Number(req.query.limite) : undefined,
+  }))));
   r.post('/ai/execute', ah(async (req, res) => res.json(await aiBridge.executeTool(req.ctx, req.body?.tool, req.body?.args, req.body))));
   r.post('/ai/receber', requirePerm('financeiro:write'), ah(async (req, res) => res.status(201).json(await aiBridge.executeTool(req.ctx, 'criar_conta_receber', req.body || {}))));
   r.post('/ai/pagar', requirePerm('financeiro:write'), ah(async (req, res) => res.status(201).json(await aiBridge.executeTool(req.ctx, 'criar_conta_pagar', req.body || {}))));

@@ -105,9 +105,54 @@ const TOOLS = [
   },
   {
     name: 'buscar_clientes', perm: null,
-    description: 'Busca clientes por nome, documento ou e-mail.',
-    schema: { busca: z.string().optional(), status: z.enum(['LEAD', 'ATIVO', 'INATIVO', 'CHURN']).optional() },
-    handler: async (ctx, a) => lim(await registry.list(ctx, 'clients', { q: a.busca, status: a.status })),
+    description: 'Lista e busca clientes cadastrados (por nome, documento ou e-mail) com total real no banco e paginação. Chame sem filtros para listar todos.',
+    schema: {
+      busca: z.string().optional().describe('Termo de busca (nome, nome fantasia, CPF/CNPJ ou e-mail)'),
+      status: z.enum(['LEAD', 'ATIVO', 'INATIVO', 'CHURN']).optional(),
+      limite: z.number().int().min(1).max(200).optional().describe('Itens por página (padrão 50, máx 200)'),
+      pagina: z.number().int().min(1).optional().describe('Página da listagem (padrão 1)'),
+    },
+    handler: async (ctx, a) => {
+      const limite = a.limite || 50;
+      const pagina = a.pagina || 1;
+      const where = { company_id: ctx.companyId };
+      if (a.status) where.status = a.status;
+      if (a.busca) {
+        const q = String(a.busca);
+        where.OR = ['nome', 'nome_fantasia', 'documento', 'email'].map((f) => ({
+          [f]: { contains: q, mode: 'insensitive' },
+        }));
+      }
+      const [total, items] = await Promise.all([
+        prisma.bizClient.count({ where }),
+        prisma.bizClient.findMany({
+          where,
+          orderBy: { nome: 'asc' },
+          skip: (pagina - 1) * limite,
+          take: limite,
+          select: {
+            id: true,
+            nome: true,
+            nome_fantasia: true,
+            tipo_pessoa: true,
+            documento: true,
+            email: true,
+            telefone: true,
+            status: true,
+            segmento: true,
+            origem: true,
+          },
+        }),
+      ]);
+      return {
+        total,
+        pagina,
+        limite,
+        total_paginas: Math.ceil(total / limite),
+        mostrando: items.length,
+        itens: items,
+      };
+    },
   },
   {
     name: 'buscar_produtos_servicos', perm: null,
