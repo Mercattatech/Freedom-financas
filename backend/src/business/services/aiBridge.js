@@ -1,5 +1,6 @@
 // Bridge de Inteligência Artificial para Claude e ChatGPT (OpenAPI 3.0 + Executor)
 // Freedom Empresas — https://freedomfinancas.com.br
+const { z } = require('zod');
 const { TOOLS } = require('../mcp/tools');
 const { audit } = require('../lib/audit');
 const { can } = require('../lib/permissions');
@@ -9,17 +10,65 @@ const reports = require('./reports');
 const transactions = require('./transactions');
 const { today, startOfMonth, endOfMonth, addDays, ym, ymd } = require('../lib/dates');
 
+function listToolsForCtx(ctx) {
+  return TOOLS
+    .filter((t) => !t.perm || can(ctx.papel, t.perm))
+    .map((t) => ({
+      name: t.name,
+      description: t.description,
+      params: Object.keys(t.schema || {}),
+    }));
+}
+
 /**
  * Executa uma ferramenta do MCP em nome da empresa autenticada.
  */
-async function executeTool(ctx, toolName, args = {}) {
+async function executeTool(ctx, toolName, rawArgs = {}, extraBody = null) {
+  if (!toolName) {
+    throw badRequest(`Informe o parâmetro "tool". Ferramentas disponíveis: ${TOOLS.slice(0, 15).map((t) => t.name).join(', ')}...`);
+  }
   const tool = TOOLS.find((t) => t.name === toolName);
   if (!tool) throw notFound(`Ferramenta de IA "${toolName}"`);
   if (tool.perm && !can(ctx.papel, tool.perm)) {
     throw badRequest(`Sua chave de acesso (${ctx.papel}) não tem permissão para a ferramenta "${toolName}"`);
   }
-  const result = await tool.handler(ctx, args);
-  await audit(ctx, 'execute', 'ai_tool', null, `Executou ferramenta de IA "${toolName}"`, { tool: toolName, args }).catch(() => {});
+
+  let parsedArgs = {};
+  if (typeof rawArgs === 'string' && rawArgs.trim()) {
+    try {
+      const obj = JSON.parse(rawArgs);
+      if (obj && typeof obj === 'object' && !Array.isArray(obj)) parsedArgs = obj;
+    } catch {
+      throw badRequest('args_json / args deve ser um JSON válido');
+    }
+  } else if (rawArgs && typeof rawArgs === 'object' && !Array.isArray(rawArgs)) {
+    parsedArgs = { ...rawArgs };
+  }
+
+  if (extraBody && typeof extraBody === 'object') {
+    if (typeof extraBody.args_json === 'string' && extraBody.args_json.trim()) {
+      try {
+        const obj = JSON.parse(extraBody.args_json);
+        if (obj && typeof obj === 'object' && !Array.isArray(obj)) Object.assign(parsedArgs, obj);
+      } catch {
+        throw badRequest('args_json / args deve ser um JSON válido');
+      }
+    }
+    if (!Object.keys(parsedArgs).length) {
+      for (const [k, v] of Object.entries(extraBody)) {
+        if (!['tool', 'args', 'args_json'].includes(k) && v !== undefined) parsedArgs[k] = v;
+      }
+    }
+  }
+
+  const parsed = z.object(tool.schema || {}).safeParse(parsedArgs);
+  if (!parsed.success) {
+    const msg = parsed.error.issues.map((i) => `${i.path.join('.') || 'root'}: ${i.message}`).join('; ');
+    throw badRequest(`Parâmetros inválidos para "${toolName}": ${msg}`, parsed.error.issues);
+  }
+
+  const result = await tool.handler(ctx, parsed.data);
+  await audit(ctx, 'execute', 'ai_tool', null, `Executou ferramenta de IA "${toolName}"`, { tool: toolName, args: parsed.data }).catch(() => {});
   return serialize(result);
 }
 
@@ -342,10 +391,18 @@ function generateOpenApiSpec(baseUrl = 'https://app.freedomfinancas.com.br') {
           responses: { '200': { description: 'Baixa efetuada com sucesso' } },
         },
       },
+      '/api/biz/ai/tools': {
+        get: {
+          summary: 'Listar ferramentas disponíveis e seus parâmetros',
+          description: 'Retorna todas as ferramentas disponíveis no Freedom Empresas com descrição e lista de parâmetros aceitos.',
+          operationId: 'listAiTools',
+          responses: { '200': { description: 'Lista de ferramentas e parâmetros' } },
+        },
+      },
       '/api/biz/ai/execute': {
         post: {
           summary: 'Executar qualquer ferramenta avançada do sistema',
-          description: 'Executa genericamente qualquer uma das ferramentas do catálogo MCP do Freedom Empresas (DRE, contratos, clientes, propostas, estoque, etc.).',
+          description: 'Executa qualquer uma das ferramentas do catálogo do Freedom Empresas (DRE, contratos, clientes, propostas, estoque, Asaas, etc.). Use listAiTools para descobrir nomes e parâmetros.',
           operationId: 'executeAiTool',
           requestBody: {
             required: true,
@@ -355,14 +412,29 @@ function generateOpenApiSpec(baseUrl = 'https://app.freedomfinancas.com.br') {
                   type: 'object',
                   required: ['tool'],
                   properties: {
-                    tool: { type: 'string', description: 'Nome da ferramenta' },
-                    args: { type: 'object', description: 'Parâmetros da ferramenta' },
+                    tool: {
+                      type: 'string',
+                      enum: TOOLS.map((t) => t.name),
+                      description: 'Nome exato da ferramenta (use listAiTools para ver os parâmetros de cada ferramenta)',
+                    },
+                    args: {
+                      type: 'object',
+                      additionalProperties: true,
+                      description: 'Objeto com os parâmetros da ferramenta (opcional quando a ferramenta não exige argumentos).',
+                    },
+                    args_json: {
+                      type: 'string',
+                      description: 'Alternativa a args: objeto JSON serializado em string (ex.: "{\"mes\":\"2026-12\"}"). Preferir quando o cliente rejeitar objetos genéricos.',
+                    },
                   },
                 },
               },
             },
           },
-          responses: { '200': { description: 'Resultado da execução' } },
+          responses: {
+            '200': { description: 'Resultado da execução' },
+            '400': { description: 'Parâmetro ausente ou inválido (detalha o campo rejeitado)' },
+          },
         },
       },
     },
@@ -370,6 +442,7 @@ function generateOpenApiSpec(baseUrl = 'https://app.freedomfinancas.com.br') {
 }
 
 module.exports = {
+  listToolsForCtx,
   executeTool,
   getAiDashboard,
   generateOpenApiSpec,

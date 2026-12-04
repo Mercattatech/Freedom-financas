@@ -120,7 +120,8 @@ function createBizRouter() {
 
   // ── Inteligência Artificial (ChatGPT Actions & Claude Direct API) ──
   r.get('/ai/dashboard', ah(async (req, res) => res.json(await aiBridge.getAiDashboard(req.ctx, req.query))));
-  r.post('/ai/execute', ah(async (req, res) => res.json(await aiBridge.executeTool(req.ctx, req.body.tool, req.body.args || {}))));
+  r.get('/ai/tools', ah(async (req, res) => res.json(aiBridge.listToolsForCtx(req.ctx))));
+  r.post('/ai/execute', ah(async (req, res) => res.json(await aiBridge.executeTool(req.ctx, req.body?.tool, req.body?.args, req.body))));
   r.post('/ai/receber', requirePerm('financeiro:write'), ah(async (req, res) => res.status(201).json(await aiBridge.executeTool(req.ctx, 'criar_conta_receber', req.body || {}))));
   r.post('/ai/pagar', requirePerm('financeiro:write'), ah(async (req, res) => res.status(201).json(await aiBridge.executeTool(req.ctx, 'criar_conta_pagar', req.body || {}))));
   r.post('/ai/assinatura-asaas', requirePerm('financeiro:write'), ah(async (req, res) => res.status(201).json(await aiBridge.executeTool(req.ctx, 'criar_assinatura_asaas', req.body || {}))));
