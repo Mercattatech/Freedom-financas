@@ -3,9 +3,12 @@ const express = require('express');
 const multer = require('multer');
 const { ah, HttpError } = require('../lib/errors');
 const { serialize } = require('../lib/money');
-const { requireUser, requireCompany, requirePerm } = require('../middleware/tenant');
+const { requireUser, requireCompany, requirePerm, requirePlatformAdmin } = require('../middleware/tenant');
+const { requireModule } = require('../middleware/moduleGate');
 const { can } = require('../lib/permissions');
 const prisma = require('../db');
+const modulesSvc = require('../services/modules');
+const { createRentRouter, createRentPortalRouter } = require('../rent/routes');
 
 const companies = require('../services/companies');
 const registry = require('../services/registry');
@@ -104,6 +107,9 @@ function createBizRouter() {
   // ── Especificação OpenAPI 3.0 para ChatGPT Custom GPTs / Actions ──
   r.get('/ai/openapi.json', (req, res) => res.json(aiBridge.generateOpenApiSpec(baseUrl(req))));
 
+  // ── Portal do Cliente (Freedom Rent) autenticado por portal_token ──
+  r.use('/rent-portal', createRentPortalRouter());
+
   // ── Empresas do usuário ──
   r.get('/companies', requireUser, ah(async (req, res) => {
     if (req.ctx) return res.json([await companies.get(req.ctx)]);
@@ -114,9 +120,24 @@ function createBizRouter() {
   // Daqui em diante: empresa obrigatória
   r.use(requireCompany);
 
-  r.get('/me', ah(async (req, res) => res.json({ ...req.ctx, empresa: await companies.get(req.ctx) })));
+  r.get('/me', ah(async (req, res) => res.json({
+    ...req.ctx,
+    is_platform_admin: !!req.ctx.isPlatformAdmin,
+    empresa: await companies.get(req.ctx),
+  })));
   r.get('/company', ah(async (req, res) => res.json(await companies.get(req.ctx))));
   r.put('/company', requirePerm('config:write'), ah(async (req, res) => res.json(await companies.update(req.ctx, req.body || {}))));
+
+  // ── ERP Modular: Módulos Contratados, Limites e Histórico ──
+  r.get('/modules/catalog', ah(async (req, res) => res.json(await modulesSvc.listCatalog())));
+  r.get('/modules', ah(async (req, res) => res.json(await modulesSvc.getCompanyModules(req.ctx.companyId))));
+  r.get('/modules/history', requirePerm('config:write'), ah(async (req, res) => res.json(await modulesSvc.listHistory(req.ctx.companyId, req.query.module_code))));
+  r.get('/modules/:code/pending-closures', requirePerm('config:write'), ah(async (req, res) => res.json(await modulesSvc.getPendingClosures(req.ctx.companyId, req.params.code))));
+  r.post('/modules/:code/toggle', requirePlatformAdmin, ah(async (req, res) => res.json(await modulesSvc.toggleModule(req.ctx, req.params.code, req.body || {}))));
+  r.put('/modules/:code/limits', requirePlatformAdmin, ah(async (req, res) => res.json(await modulesSvc.updateLimits(req.ctx, req.params.code, req.body || {}))));
+
+  // ── Módulo Freedom Rent (isolado por módulo ativo na empresa) ──
+  r.use('/rent', requireModule('LOCADORA_VEICULOS'), createRentRouter());
 
   // ── Inteligência Artificial (ChatGPT Actions & Claude Direct API) ──
   r.get('/ai/dashboard', ah(async (req, res) => res.json(await aiBridge.getAiDashboard(req.ctx, req.query))));

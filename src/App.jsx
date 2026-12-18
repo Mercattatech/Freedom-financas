@@ -141,12 +141,20 @@ import AIAssistant from '@/components/AIAssistant';
 // Módulo Freedom Empresas (carregado sob demanda)
 const BizApp = lazy(() => import('@/business/BizApp'));
 const PublicProposal = lazy(() => import('@/business/pages/PublicProposal'));
-const isBizPath = (p) => p.toLowerCase().startsWith('/empresas') || p.startsWith('/proposta/');
+const RentClientPortal = lazy(() => import('@/business/rent/pages/ClientPortal'));
+const isBizPath = (p) => p.toLowerCase().startsWith('/empresas') || p.startsWith('/proposta/') || p.startsWith('/portal-locacao/');
 
 const RouteFallback = () => <div className="min-h-screen" />;
 
 function RootRoutes() {
   const location = useLocation();
+  if (location.pathname.startsWith('/portal-locacao/')) {
+    return (
+      <Suspense fallback={<RouteFallback />}>
+        <Routes><Route path="/portal-locacao/:token" element={<RentClientPortal />} /></Routes>
+      </Suspense>
+    );
+  }
   if (location.pathname.startsWith('/proposta/')) {
     return (
       <Suspense fallback={<RouteFallback />}>

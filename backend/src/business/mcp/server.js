@@ -8,6 +8,7 @@ const { TOOLS } = require('./tools');
 const { can } = require('../lib/permissions');
 const { serialize } = require('../lib/money');
 const { contextFromApiKey, API_KEY_PREFIX } = require('../middleware/tenant');
+const { getActiveModuleCodes } = require('../services/modules');
 
 const INSTRUCTIONS = `Você está conectado ao Freedom Empresas, ERP financeiro da empresa do usuário.
 - Valores em reais (BRL); datas no formato AAAA-MM-DD; meses como AAAA-MM.
@@ -17,9 +18,10 @@ const INSTRUCTIONS = `Você está conectado ao Freedom Empresas, ERP financeiro 
 - Antes de ações destrutivas ou de grande impacto (excluir, cancelar contrato, pagar boleto Asaas, emitir NFS-e, estornar, reajustar), confirme valores e datas com o usuário.
 - Classifique lançamentos no plano de contas (cadastros_auxiliares) para a DRE e as margens ficarem corretas; despesas de um cliente específico devem ser vinculadas ao contrato.`;
 
-function buildServer(ctx, empresaNome) {
+function buildServer(ctx, empresaNome, activeModules = []) {
   const server = new McpServer({ name: 'freedom-empresas', version: '1.0.0' }, { instructions: `${INSTRUCTIONS}\nEmpresa conectada: ${empresaNome}.` });
   for (const tool of TOOLS) {
+    if (tool.moduleCode && !activeModules.includes(tool.moduleCode)) continue;
     if (tool.perm && !can(ctx.papel, tool.perm)) continue; // só expõe o que a chave pode fazer
     server.registerTool(
       tool.name,
@@ -61,8 +63,11 @@ async function mcpHandler(req, res) {
       });
     }
     const ctx = await contextFromApiKey(String(token));
-    const company = await prisma.bizCompany.findUnique({ where: { id: ctx.companyId }, select: { razao_social: true, nome_fantasia: true } });
-    const server = buildServer(ctx, company?.nome_fantasia || company?.razao_social || '');
+    const [company, activeModules] = await Promise.all([
+      prisma.bizCompany.findUnique({ where: { id: ctx.companyId }, select: { razao_social: true, nome_fantasia: true } }),
+      getActiveModuleCodes(ctx.companyId),
+    ]);
+    const server = buildServer(ctx, company?.nome_fantasia || company?.razao_social || '', activeModules);
     const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
     res.on('close', () => { transport.close(); server.close(); });
     await server.connect(transport);

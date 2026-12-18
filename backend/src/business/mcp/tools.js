@@ -35,7 +35,8 @@ const enxuto = (t) => ({
   centro_custo: t.costCenter?.nome, link_pagamento: t.asaas_invoice_url,
 });
 
-const TOOLS = [
+const { TOOLS: BASE_TOOLS } = (() => {
+  const arr = [
   // ───────────── Leitura e análise ─────────────
   {
     name: 'resumo_executivo', perm: 'relatorios:read',
@@ -1071,6 +1072,11 @@ const TOOLS = [
       take: Math.min(a.limite || 50, 200),
     }),
   },
-];
+  ];
+  return { TOOLS: arr };
+})();
+
+const { RENT_TOOLS } = require('../rent/mcpTools');
+const TOOLS = [...BASE_TOOLS, ...RENT_TOOLS];
 
 module.exports = { TOOLS };

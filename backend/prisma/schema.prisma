@@ -567,6 +567,7 @@ model BizCompany {
   // SaaS
   plano                  String   @default("TRIAL") // TRIAL | ESSENCIAL | PRO | ENTERPRISE
   ativo                  Boolean  @default(true)
+  rent_config            Json?    // Políticas comerciais, locação, taxas, alçadas, horários e comunicação da locadora
   created_by             String   // user id
   created_date           DateTime @default(now())
   updated_date           DateTime @updatedAt
@@ -587,6 +588,31 @@ model BizCompany {
   apiKeys        BizApiKey[]
   auditLogs      BizAuditLog[]
   webhookEvents  BizWebhookEvent[]
+  modules               BizCompanyModule[]
+  moduleHistory         BizCompanyModuleHistory[]
+  rentBranches          RentBranch[]
+  rentCategories        RentVehicleCategory[]
+  rentVehicles          RentVehicle[]
+  rentStatusLogs        RentVehicleStatusLog[]
+  rentMileageLogs       RentMileageLog[]
+  rentAdditionalDrivers RentAdditionalDriver[]
+  rentReservations      RentReservation[]
+  rentContractTemplates RentContractTemplate[]
+  rentRentals           RentRental[]
+  rentInspections       RentInspection[]
+  rentMaintenancePlans  RentMaintenancePlan[]
+  rentWorkOrders        RentWorkOrder[]
+  rentTires             RentTire[]
+  rentDocuments         RentVehicleDocument[]
+  rentFines             RentFine[]
+  rentClaims            RentClaim[]
+  rentFuelTollLogs      RentFuelTollLog[]
+  rentAutomationRules   RentAutomationRule[]
+  rentOutboxMessages    RentOutboxMessage[]
+  rentIntegrations      RentIntegrationConfig[]
+  rentIntegrationLogs   RentIntegrationLog[]
+  rentAlerts            RentAlert[]
+  rentClientRequests    RentClientRequest[]
 
   @@map("biz_company")
 }
@@ -596,7 +622,8 @@ model BizCompanyMember {
   company_id   String
   user_id      String
   email        String
-  papel        String   @default("ADMIN") // OWNER | ADMIN | FINANCEIRO | COMERCIAL | OPERACIONAL | LEITURA
+  papel        String   @default("ADMIN") // OWNER | ADMIN | GERENTE_FILIAL | GESTOR_FROTA | ATENDENTE | COMERCIAL | FINANCEIRO | OFICINA | MULTAS | VISTORIADOR | OPERACIONAL | CLIENTE_CORPORATIVO | AUDITOR | LEITURA | COLABORADOR
+  branch_id    String?
   ativo        Boolean  @default(true)
   created_date DateTime @default(now())
 
@@ -624,6 +651,21 @@ model BizClient {
   tags              String[] @default([])
   observacoes       String?
   asaas_customer_id String?
+  // Extensão Freedom Rent (CNH, crédito, restrições, portal)
+  cnh_numero               String?
+  cnh_categoria            String?
+  cnh_validade             DateTime?
+  whatsapp                 String?
+  responsavel_financeiro   String?
+  responsavel_frota        String?
+  limite_credito           Decimal?  @db.Decimal(14, 2)
+  restricao_ativa          Boolean   @default(false)
+  restricao_motivo         String?
+  documentos               Json?
+  validacao_externa_status String?
+  portal_token             String?   @unique
+  portal_token_expires_at  DateTime?
+  portal_token_revoked_at  DateTime?
   created_date      DateTime @default(now())
   updated_date      DateTime @updatedAt
 
@@ -631,6 +673,12 @@ model BizClient {
   proposals    BizProposal[]
   contracts    BizContract[]
   transactions BizTransaction[]
+  additionalDrivers  RentAdditionalDriver[]
+  rentReservations   RentReservation[]
+  rentRentals        RentRental[]
+  rentFines          RentFine[]
+  rentClaims         RentClaim[]
+  rentClientRequests RentClientRequest[]
 
   @@index([company_id, status])
   @@map("biz_client")
@@ -645,6 +693,7 @@ model BizSupplier {
   email        String?
   telefone     String?
   categoria    String?  // freelancer, mídia, software, impostos, aluguel...
+  tipo_fornecedor String? // OFICINA | CONCESSIONARIA | BORRACHARIA | AUTOPECAS | GUINCHO | PRESTADOR | GERAL
   chave_pix    String?
   dados_bancarios Json?
   observacoes  String?
@@ -654,6 +703,7 @@ model BizSupplier {
 
   company      BizCompany @relation(fields: [company_id], references: [id], onDelete: Cascade)
   transactions BizTransaction[]
+  rentWorkOrders RentWorkOrder[]
 
   @@index([company_id])
   @@map("biz_supplier")
@@ -694,6 +744,8 @@ model BizCostCenter {
   company      BizCompany @relation(fields: [company_id], references: [id], onDelete: Cascade)
   transactions BizTransaction[]
   contracts    BizContract[]
+  rentVehicles RentVehicle[]
+  rentRentals  RentRental[]
 
   @@map("biz_cost_center")
 }
@@ -941,7 +993,11 @@ model BizTransaction {
   nfse_erro        String?
   observacoes      String?
   anexo_url        String?
-  origem           String    @default("MANUAL") // MANUAL | CONTRATO | ASAAS | MCP | IMPORTACAO
+  origem           String    @default("MANUAL") // MANUAL | CONTRATO | ASAAS | MCP | IMPORTACAO | LOCADORA
+  vehicle_id       String?
+  rental_id        String?
+  branch_id        String?
+  rent_categoria   String?   // LOCACAO | CAUCAO | DEVOLUCAO_CAUCAO | MULTA | MANUTENCAO | AVARIA | COMBUSTIVEL | KM_EXCEDENTE | SEGURO | FINANCIAMENTO | DOCUMENTACAO | SINISTRO | VENDA_VEICULO | PEDAGIO
   created_by       String?
   created_date     DateTime  @default(now())
   updated_date     DateTime  @updatedAt
@@ -958,6 +1014,8 @@ model BizTransaction {
   @@index([company_id, vencimento])
   @@index([company_id, competencia])
   @@index([contract_id])
+  @@index([company_id, vehicle_id])
+  @@index([company_id, rental_id])
   @@map("biz_transaction")
 }
 
@@ -1055,4 +1113,774 @@ model BizWebhookEvent {
 
   @@unique([provedor, evento_id])
   @@map("biz_webhook_event")
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+//  ERP MODULAR GLOBAL (Módulos Contratados por Empresa e Plano)
+// ═══════════════════════════════════════════════════════════════════════════
+
+model BizModuleCatalog {
+  id               String   @id @default(uuid())
+  codigo           String   @unique // LOCADORA_VEICULOS | CLINICAS_SAUDE | IMOBILIARIAS ...
+  nome             String
+  descricao        String?
+  categoria        String   @default("SEGMENTO")
+  versao           String   @default("1.0.0")
+  planos_incluidos String[] @default(["PRO", "ENTERPRISE"])
+  limites_padrao   Json?
+  disponivel       Boolean  @default(true)
+  ativo            Boolean  @default(true)
+  created_date     DateTime @default(now())
+  updated_date     DateTime @updatedAt
+
+  @@map("biz_module_catalog")
+}
+
+model BizCompanyModule {
+  id                    String    @id @default(uuid())
+  company_id            String
+  module_code           String
+  ativo                 Boolean   @default(false)
+  origem                String    @default("ADICIONAL") // PLANO | ADICIONAL | TRIAL | CORTESIA
+  plano_vinculado       String?
+  limite_veiculos       Int?
+  limite_usuarios       Int?
+  limite_filiais        Int?
+  limites_extra         Json?
+  ativado_em            DateTime?
+  desativado_em         DateTime?
+  ativado_por           String?
+  desativado_por        String?
+  motivo_desativacao    String?
+  pendente_encerramento Boolean   @default(false)
+  created_date          DateTime  @default(now())
+  updated_date          DateTime  @updatedAt
+
+  company               BizCompany @relation(fields: [company_id], references: [id], onDelete: Cascade)
+
+  @@unique([company_id, module_code])
+  @@index([company_id, ativo])
+  @@map("biz_company_module")
+}
+
+model BizCompanyModuleHistory {
+  id           String   @id @default(uuid())
+  company_id   String
+  module_code  String
+  acao         String   // ATIVAR | DESATIVAR | LIMITES | PLANO
+  ativo_antes  Boolean?
+  ativo_depois Boolean?
+  detalhes     Json?
+  motivo       String?
+  user_id      String?
+  user_email   String?
+  created_date DateTime @default(now())
+
+  company      BizCompany @relation(fields: [company_id], references: [id], onDelete: Cascade)
+
+  @@index([company_id, module_code, created_date])
+  @@map("biz_company_module_history")
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+//  FREEDOM RENT — Gestão Completa de Locadoras de Veículos
+// ═══════════════════════════════════════════════════════════════════════════
+
+model RentBranch {
+  id                String   @id @default(uuid())
+  company_id        String
+  codigo            String?
+  nome              String
+  tipo              String   @default("FILIAL") // MATRIZ | FILIAL | LOJA | PATIO
+  cnpj              String?
+  telefone          String?
+  email             String?
+  responsavel       String?
+  endereco          Json?
+  horarios          Json?
+  ponto_retirada    Boolean  @default(true)
+  ponto_devolucao   Boolean  @default(true)
+  ativa             Boolean  @default(true)
+  created_date      DateTime @default(now())
+  updated_date      DateTime @updatedAt
+
+  company           BizCompany        @relation(fields: [company_id], references: [id], onDelete: Cascade)
+  vehicles          RentVehicle[]
+  reservationsOut   RentReservation[] @relation("ReservationPickupBranch")
+  reservationsIn    RentReservation[] @relation("ReservationReturnBranch")
+  rentalsOut        RentRental[]      @relation("RentalPickupBranch")
+  rentalsIn         RentRental[]      @relation("RentalReturnBranch")
+
+  @@index([company_id, ativa])
+  @@map("rent_branch")
+}
+
+model RentVehicleCategory {
+  id                 String   @id @default(uuid())
+  company_id         String
+  codigo             String?
+  nome               String
+  descricao          String?
+  tarifa_diaria      Decimal  @default(0) @db.Decimal(14, 2)
+  tarifa_semanal     Decimal  @default(0) @db.Decimal(14, 2)
+  tarifa_quinzenal   Decimal  @default(0) @db.Decimal(14, 2)
+  tarifa_mensal      Decimal  @default(0) @db.Decimal(14, 2)
+  tarifa_app_semanal Decimal  @default(0) @db.Decimal(14, 2)
+  tarifa_corporativa Decimal  @default(0) @db.Decimal(14, 2)
+  tarifa_assinatura  Decimal  @default(0) @db.Decimal(14, 2)
+  km_franquia_dia    Int?
+  km_franquia_mes    Int?
+  valor_km_excedente Decimal  @default(0) @db.Decimal(14, 2)
+  valor_hora_extra   Decimal  @default(0) @db.Decimal(14, 2)
+  caucao_padrao      Decimal  @default(0) @db.Decimal(14, 2)
+  protecoes          Json?
+  ativo              Boolean  @default(true)
+  created_date       DateTime @default(now())
+  updated_date       DateTime @updatedAt
+
+  company            BizCompany        @relation(fields: [company_id], references: [id], onDelete: Cascade)
+  vehicles           RentVehicle[]
+  reservations       RentReservation[]
+  rentals            RentRental[]
+  maintenancePlans   RentMaintenancePlan[]
+
+  @@index([company_id])
+  @@map("rent_vehicle_category")
+}
+
+model RentVehicle {
+  id                       String    @id @default(uuid())
+  company_id               String
+  branch_id                String?
+  category_id              String?
+  cost_center_id           String?
+  codigo_interno           String?
+  placa                    String
+  renavam                  String?
+  chassi                   String?
+  marca                    String
+  modelo                   String
+  versao                   String?
+  ano_fabricacao           Int?
+  ano_modelo               Int?
+  cor                      String?
+  combustivel              String    @default("FLEX") // FLEX | GASOLINA | ETANOL | DIESEL | ELETRICO | HIBRIDO
+  cambio                   String    @default("AUTOMATICO") // MANUAL | AUTOMATICO | CVT
+  capacidade_passageiros   Int       @default(5)
+  km_atual                 Int       @default(0)
+  patio                    String?
+  localizacao              String?
+  status                   String    @default("DISPONIVEL")
+  disponivel_para_locacao  Boolean   @default(true)
+  data_entrada_frota       DateTime  @default(now())
+  fotografias              Json?
+  // Dados patrimoniais e financeiros
+  modalidade_aquisicao     String    @default("PROPRIO") // PROPRIO | FINANCIADO | ARRENDADO | TERCEIRO
+  proprietario_nome        String?
+  valor_aquisicao          Decimal   @default(0) @db.Decimal(14, 2)
+  data_aquisicao           DateTime?
+  valor_residual           Decimal   @default(0) @db.Decimal(14, 2)
+  valor_mercado            Decimal   @default(0) @db.Decimal(14, 2)
+  fipe_codigo              String?
+  fipe_valor               Decimal?  @db.Decimal(14, 2)
+  depreciacao_mensal       Decimal   @default(0) @db.Decimal(14, 2)
+  financiamento            Json?
+  seguro_info              Json?
+  rastreador_info          Json?
+  // Desmobilização
+  data_desmobilizacao      DateTime?
+  valor_venda              Decimal?  @db.Decimal(14, 2)
+  comprador_nome           String?
+  comprador_documento      String?
+  observacoes              String?
+  created_date             DateTime  @default(now())
+  updated_date             DateTime  @updatedAt
+
+  company                  BizCompany             @relation(fields: [company_id], references: [id], onDelete: Cascade)
+  branch                   RentBranch?            @relation(fields: [branch_id], references: [id])
+  category                 RentVehicleCategory?   @relation(fields: [category_id], references: [id])
+  costCenter               BizCostCenter?         @relation(fields: [cost_center_id], references: [id])
+  statusLogs               RentVehicleStatusLog[]
+  mileageLogs              RentMileageLog[]
+  reservations             RentReservation[]
+  rentals                  RentRental[]
+  inspections              RentInspection[]
+  workOrders               RentWorkOrder[]
+  tires                    RentTire[]
+  documents                RentVehicleDocument[]
+  fines                    RentFine[]
+  claims                   RentClaim[]            @relation("ClaimVehicle")
+  substituteClaims         RentClaim[]            @relation("ClaimSubstituteVehicle")
+  fuelTollLogs             RentFuelTollLog[]
+
+  @@unique([company_id, placa])
+  @@index([company_id, status])
+  @@index([company_id, branch_id])
+  @@map("rent_vehicle")
+}
+
+model RentVehicleStatusLog {
+  id              String   @id @default(uuid())
+  company_id      String
+  vehicle_id      String
+  status_anterior String?
+  status_novo     String
+  motivo          String?
+  origem          String   @default("MANUAL")
+  user_id         String?
+  user_email      String?
+  created_date    DateTime @default(now())
+
+  company         BizCompany  @relation(fields: [company_id], references: [id], onDelete: Cascade)
+  vehicle         RentVehicle @relation(fields: [vehicle_id], references: [id], onDelete: Cascade)
+
+  @@index([company_id, vehicle_id, created_date])
+  @@map("rent_vehicle_status_log")
+}
+
+model RentMileageLog {
+  id                 String   @id @default(uuid())
+  company_id         String
+  vehicle_id         String
+  rental_id          String?
+  km_anterior        Int
+  km_novo            Int
+  origem             String   @default("MANUAL") // CADASTRO | ENTREGA | DEVOLUCAO | LOCACAO | ABASTECIMENTO | OFICINA_ENTRADA | OFICINA_SAIDA | VISTORIA | TRANSFERENCIA | MANUTENCAO | TELEMETRIA | CORRECAO
+  foto_hodometro_url String?
+  correcao_autorizada Boolean @default(false)
+  justificativa      String?
+  user_id            String?
+  user_email         String?
+  data_registro      DateTime @default(now())
+
+  company            BizCompany  @relation(fields: [company_id], references: [id], onDelete: Cascade)
+  vehicle            RentVehicle @relation(fields: [vehicle_id], references: [id], onDelete: Cascade)
+
+  @@index([company_id, vehicle_id, data_registro])
+  @@map("rent_mileage_log")
+}
+
+model RentAdditionalDriver {
+  id           String    @id @default(uuid())
+  company_id   String
+  client_id    String
+  nome         String
+  cpf          String?
+  cnh_numero   String?
+  cnh_categoria String?
+  cnh_validade DateTime?
+  telefone     String?
+  email        String?
+  ativo        Boolean   @default(true)
+  created_date DateTime  @default(now())
+
+  company      BizCompany @relation(fields: [company_id], references: [id], onDelete: Cascade)
+  client       BizClient  @relation(fields: [client_id], references: [id], onDelete: Cascade)
+
+  @@index([company_id, client_id])
+  @@map("rent_additional_driver")
+}
+
+model RentReservation {
+  id                String    @id @default(uuid())
+  company_id        String
+  codigo            String
+  client_id         String?
+  category_id       String?
+  vehicle_id        String?
+  pickup_branch_id  String?
+  return_branch_id  String?
+  modalidade        String    @default("DIARIA") // DIARIA | SEMANAL | MENSAL | MOTORISTA_APP | CORPORATIVA | TERCEIRIZACAO | ASSINATURA
+  status            String    @default("CONFIRMADA") // COTACAO | PRE_RESERVA | CONFIRMADA | LISTA_ESPERA | CONVERTIDA | CANCELADA | NO_SHOW
+  data_retirada     DateTime
+  data_devolucao    DateTime
+  valor_previsto    Decimal   @default(0) @db.Decimal(14, 2)
+  valor_caucao      Decimal   @default(0) @db.Decimal(14, 2)
+  protecao_nome     String?
+  servicos_extras   Json?
+  origem            String    @default("BALCAO") // BALCAO | SITE | WHATSAPP | API | PARCEIRO
+  rental_id         String?
+  observacoes       String?
+  created_by        String?
+  created_date      DateTime  @default(now())
+  updated_date      DateTime  @updatedAt
+
+  company           BizCompany           @relation(fields: [company_id], references: [id], onDelete: Cascade)
+  client            BizClient?           @relation(fields: [client_id], references: [id])
+  category          RentVehicleCategory? @relation(fields: [category_id], references: [id])
+  vehicle           RentVehicle?         @relation(fields: [vehicle_id], references: [id])
+  pickupBranch      RentBranch?          @relation("ReservationPickupBranch", fields: [pickup_branch_id], references: [id])
+  returnBranch      RentBranch?          @relation("ReservationReturnBranch", fields: [return_branch_id], references: [id])
+
+  @@unique([company_id, codigo])
+  @@index([company_id, status])
+  @@index([company_id, vehicle_id, data_retirada, data_devolucao])
+  @@map("rent_reservation")
+}
+
+model RentContractTemplate {
+  id           String   @id @default(uuid())
+  company_id   String
+  nome         String
+  modalidade   String   @default("GERAL")
+  versao       Int      @default(1)
+  conteudo     String
+  clausulas    Json?
+  padrao       Boolean  @default(false)
+  ativo        Boolean  @default(true)
+  created_date DateTime @default(now())
+  updated_date DateTime @updatedAt
+
+  company      BizCompany @relation(fields: [company_id], references: [id], onDelete: Cascade)
+
+  @@index([company_id])
+  @@map("rent_contract_template")
+}
+
+model RentRental {
+  id                       String    @id @default(uuid())
+  company_id               String
+  numero                   Int
+  codigo                   String
+  reservation_id           String?
+  client_id                String
+  driver_id                String?
+  vehicle_id               String?
+  category_id              String?
+  pickup_branch_id         String?
+  return_branch_id         String?
+  cost_center_id           String?
+  template_id              String?
+  modalidade               String    @default("DIARIA")
+  etapa_funil              Int       @default(1) // 1..17
+  status                   String    @default("RASCUNHO") // RASCUNHO | CONFIRMADA | ATIVA | PENDENTE_DEVOLUCAO | ENCERRADA | CANCELADA
+  data_inicio              DateTime
+  data_fim_prevista        DateTime
+  data_entrega_real        DateTime?
+  data_devolucao_real      DateTime?
+  periodicidade_cobranca   String    @default("UNICA") // UNICA | SEMANAL | QUINZENAL | MENSAL
+  valor_tarifa             Decimal   @default(0) @db.Decimal(14, 2)
+  valor_protecao           Decimal   @default(0) @db.Decimal(14, 2)
+  valor_taxas              Decimal   @default(0) @db.Decimal(14, 2)
+  valor_desconto           Decimal   @default(0) @db.Decimal(14, 2)
+  valor_total_previsto     Decimal   @default(0) @db.Decimal(14, 2)
+  valor_caucao             Decimal   @default(0) @db.Decimal(14, 2)
+  caucao_status            String    @default("PENDENTE") // PENDENTE | RETIDA | DEVOLVIDA | COMPENSADA
+  km_franquia              Int?
+  km_livre                 Boolean   @default(false)
+  valor_km_excedente       Decimal   @default(0) @db.Decimal(14, 2)
+  km_saida                 Int?
+  km_retorno               Int?
+  combustivel_saida        String?
+  combustivel_retorno      String?
+  cobrancas_devolucao      Json?
+  cobrancas_confirmadas    Boolean   @default(false)
+  // Contrato e versionamento
+  versao                   Int       @default(1)
+  contrato_texto           String?
+  contrato_assinado        Boolean   @default(false)
+  assinado_em              DateTime?
+  assinado_por             String?
+  assinatura_evidencias    Json?
+  aditivos                 Json?     // [{ versao, data, tipo, descricao, valor_anterior, valor_novo, autor }]
+  responsavel              String?
+  prazo_etapa              DateTime?
+  historico_funil          Json?
+  sla_horas_substituicao   Int?
+  observacoes              String?
+  created_by               String?
+  created_date             DateTime  @default(now())
+  updated_date             DateTime  @updatedAt
+
+  company                  BizCompany           @relation(fields: [company_id], references: [id], onDelete: Cascade)
+  client                   BizClient            @relation(fields: [client_id], references: [id])
+  vehicle                  RentVehicle?         @relation(fields: [vehicle_id], references: [id])
+  category                 RentVehicleCategory? @relation(fields: [category_id], references: [id])
+  pickupBranch             RentBranch?          @relation("RentalPickupBranch", fields: [pickup_branch_id], references: [id])
+  returnBranch             RentBranch?          @relation("RentalReturnBranch", fields: [return_branch_id], references: [id])
+  costCenter               BizCostCenter?       @relation(fields: [cost_center_id], references: [id])
+  inspections              RentInspection[]
+  fines                    RentFine[]
+  claims                   RentClaim[]
+  clientRequests           RentClientRequest[]
+
+  @@unique([company_id, numero])
+  @@index([company_id, status])
+  @@index([company_id, etapa_funil])
+  @@index([company_id, vehicle_id])
+  @@map("rent_rental")
+}
+
+model RentInspection {
+  id                     String   @id @default(uuid())
+  company_id             String
+  vehicle_id             String
+  rental_id              String?
+  tipo                   String   // SAIDA | RETORNO | INTERMEDIARIA | MANUTENCAO
+  data_vistoria          DateTime @default(now())
+  km                     Int      @default(0)
+  nivel_combustivel      String   @default("CHEIO") // RESERVA | 1/4 | 1/2 | 3/4 | CHEIO
+  carga_bateria_percent  Int?
+  checklist              Json?
+  avarias                Json?    // [{ regiao, x, y, severidade, descricao, foto_url }]
+  fotografias            Json?
+  videos                 Json?
+  assinatura_cliente_url String?
+  assinatura_cliente_nome String?
+  responsavel_nome       String?
+  observacoes            String?
+  created_date           DateTime @default(now())
+
+  company                BizCompany  @relation(fields: [company_id], references: [id], onDelete: Cascade)
+  vehicle                RentVehicle @relation(fields: [vehicle_id], references: [id], onDelete: Cascade)
+  rental                 RentRental? @relation(fields: [rental_id], references: [id])
+
+  @@index([company_id, vehicle_id])
+  @@index([company_id, rental_id])
+  @@map("rent_inspection")
+}
+
+model RentMaintenancePlan {
+  id                    String   @id @default(uuid())
+  company_id            String
+  category_id           String?
+  nome                  String
+  marca                 String?
+  modelo                String?
+  versao                String?
+  tipo_utilizacao       String?  // URBANO | APP | RODOVIARIO | SEVERO
+  item_manutencao       String   // OLEO | FILTROS | FREIOS | PNEUS | CORREIAS | SUSPENSAO | BATERIA | FLUIDOS | REVISAO
+  intervalo_km          Int?
+  intervalo_dias        Int?
+  antecedencia_alerta_km Int     @default(1000)
+  antecedencia_alerta_dias Int   @default(15)
+  bloquear_se_vencida   Boolean  @default(false)
+  custo_estimado        Decimal  @default(0) @db.Decimal(14, 2)
+  ativo                 Boolean  @default(true)
+  created_date          DateTime @default(now())
+
+  company               BizCompany           @relation(fields: [company_id], references: [id], onDelete: Cascade)
+  category              RentVehicleCategory? @relation(fields: [category_id], references: [id])
+
+  @@index([company_id])
+  @@map("rent_maintenance_plan")
+}
+
+model RentWorkOrder {
+  id                 String    @id @default(uuid())
+  company_id         String
+  numero             Int
+  vehicle_id         String
+  supplier_id        String?
+  tipo               String    @default("CORRETIVA") // PREVENTIVA | CORRETIVA | SINISTRO | RECALL | PREPARACAO
+  etapa              Int       @default(1) // 1..12
+  status             String    @default("ABERTA") // ABERTA | AGUARDANDO_ORCAMENTO | EM_ANALISE | APROVADA | REPROVADA | EM_EXECUCAO | AGUARDANDO_PECAS | VISTORIA_TECNICA | CONCLUIDA | CANCELADA
+  descricao_problema String
+  diagnostico        String?
+  km_entrada         Int       @default(0)
+  data_entrada       DateTime  @default(now())
+  previsao_saida     DateTime?
+  data_conclusao     DateTime?
+  responsavel        String?
+  fotografias        Json?
+  pecas              Json?
+  orcamentos         Json?     // [{ fornecedor_id, fornecedor_nome, valor_pecas, valor_mao_obra, prazo_dias, garantia_dias, status, motivo_decisao }]
+  custo_pecas        Decimal   @default(0) @db.Decimal(14, 2)
+  custo_mao_obra     Decimal   @default(0) @db.Decimal(14, 2)
+  custo_guincho      Decimal   @default(0) @db.Decimal(14, 2)
+  custo_substituto   Decimal   @default(0) @db.Decimal(14, 2)
+  custo_total        Decimal   @default(0) @db.Decimal(14, 2)
+  nota_fiscal        String?
+  garantia_ate       DateTime?
+  horas_imobilizacao Decimal   @default(0) @db.Decimal(10, 2)
+  transaction_id     String?
+  aprovado_por       String?
+  aprovado_em        DateTime?
+  created_date       DateTime  @default(now())
+  updated_date       DateTime  @updatedAt
+
+  company            BizCompany   @relation(fields: [company_id], references: [id], onDelete: Cascade)
+  vehicle            RentVehicle  @relation(fields: [vehicle_id], references: [id], onDelete: Cascade)
+  supplier           BizSupplier? @relation(fields: [supplier_id], references: [id])
+
+  @@unique([company_id, numero])
+  @@index([company_id, status])
+  @@index([company_id, vehicle_id])
+  @@map("rent_work_order")
+}
+
+model RentTire {
+  id                  String    @id @default(uuid())
+  company_id          String
+  codigo              String
+  marca               String
+  modelo              String?
+  medida              String
+  data_aquisicao      DateTime?
+  valor               Decimal   @default(0) @db.Decimal(14, 2)
+  vehicle_id          String?
+  posicao             String?   // DE | DD | TE | TD | ESTEPE | ESTOQUE
+  data_instalacao     DateTime?
+  km_instalacao       Int?
+  km_atual_veiculo    Int?
+  sulco_mm            Decimal?  @db.Decimal(6, 2)
+  status              String    @default("ESTOQUE") // ESTOQUE | INSTALADO | MANUTENCAO | DESCARTADO
+  garantia_km         Int?
+  historico_movimentos Json?
+  created_date        DateTime  @default(now())
+  updated_date        DateTime  @updatedAt
+
+  company             BizCompany   @relation(fields: [company_id], references: [id], onDelete: Cascade)
+  vehicle             RentVehicle? @relation(fields: [vehicle_id], references: [id])
+
+  @@unique([company_id, codigo])
+  @@index([company_id, vehicle_id])
+  @@map("rent_tire")
+}
+
+model RentVehicleDocument {
+  id                    String    @id @default(uuid())
+  company_id            String
+  vehicle_id            String
+  tipo                  String    // IPVA | LICENCIAMENTO | CRLV | SEGURO | APOLICE | RESTRICAO | GRAVAME | RECALL | AQUISICAO | VENDA
+  numero                String?
+  orgao_seguradora      String?
+  vencimento            DateTime?
+  valor                 Decimal   @default(0) @db.Decimal(14, 2)
+  status                String    @default("REGULAR") // REGULAR | VENCENDO | VENCIDO | PAGO | IRREGULAR
+  bloqueia_operacao     Boolean   @default(false)
+  arquivo_url           String?
+  comprovante_url       String?
+  transaction_id        String?
+  observacoes           String?
+  created_date          DateTime  @default(now())
+  updated_date          DateTime  @updatedAt
+
+  company               BizCompany  @relation(fields: [company_id], references: [id], onDelete: Cascade)
+  vehicle               RentVehicle @relation(fields: [vehicle_id], references: [id], onDelete: Cascade)
+
+  @@index([company_id, vehicle_id])
+  @@index([company_id, vencimento])
+  @@map("rent_vehicle_document")
+}
+
+model RentFine {
+  id                       String    @id @default(uuid())
+  company_id               String
+  vehicle_id               String
+  rental_id                String?
+  client_id                String?
+  auto_infracao            String
+  orgao_autuador           String
+  codigo_infracao          String?
+  descricao                String
+  data_infracao            DateTime
+  local                    String?
+  valor                    Decimal   @default(0) @db.Decimal(14, 2)
+  taxa_administrativa      Decimal   @default(0) @db.Decimal(14, 2)
+  prazo_indicacao_condutor DateTime?
+  prazo_defesa             DateTime?
+  vencimento               DateTime?
+  etapa                    Int       @default(1) // 1..11
+  status                   String    @default("RECEBIDA")
+  requer_conferencia_humana Boolean  @default(false)
+  condutor_confirmado      Boolean   @default(false)
+  condutor_nome            String?
+  documento_url            String?
+  transaction_pagar_id     String?
+  transaction_receber_id   String?
+  observacoes              String?
+  created_date             DateTime  @default(now())
+  updated_date             DateTime  @updatedAt
+
+  company                  BizCompany  @relation(fields: [company_id], references: [id], onDelete: Cascade)
+  vehicle                  RentVehicle @relation(fields: [vehicle_id], references: [id], onDelete: Cascade)
+  rental                   RentRental? @relation(fields: [rental_id], references: [id])
+  client                   BizClient?  @relation(fields: [client_id], references: [id])
+
+  @@unique([company_id, auto_infracao])
+  @@index([company_id, status])
+  @@map("rent_fine")
+}
+
+model RentClaim {
+  id                    String    @id @default(uuid())
+  company_id            String
+  codigo                String
+  vehicle_id            String
+  rental_id             String?
+  client_id             String?
+  substitute_vehicle_id String?
+  tipo                  String    // ACIDENTE | COLISAO | ROUBO | FURTO | DANOS_TERCEIROS | OUTRO
+  data_ocorrencia       DateTime
+  local                 String?
+  boletim_ocorrencia    String?
+  seguradora            String?
+  apolice               String?
+  valor_franquia        Decimal   @default(0) @db.Decimal(14, 2)
+  valor_prejuizo        Decimal   @default(0) @db.Decimal(14, 2)
+  valor_indenizacao     Decimal   @default(0) @db.Decimal(14, 2)
+  valor_ressarcimento   Decimal   @default(0) @db.Decimal(14, 2)
+  status                String    @default("ABERTO") // ABERTO | EM_ANALISE | EM_REPARO | AGUARDANDO_INDENIZACAO | ENCERRADO
+  documentos            Json?
+  prazo_regulacao       DateTime?
+  transaction_custo_id  String?
+  transaction_ressarc_id String?
+  descricao             String?
+  created_date          DateTime  @default(now())
+  updated_date          DateTime  @updatedAt
+
+  company               BizCompany   @relation(fields: [company_id], references: [id], onDelete: Cascade)
+  vehicle               RentVehicle  @relation("ClaimVehicle", fields: [vehicle_id], references: [id], onDelete: Cascade)
+  rental                RentRental?  @relation(fields: [rental_id], references: [id])
+  client                BizClient?   @relation(fields: [client_id], references: [id])
+  substituteVehicle     RentVehicle? @relation("ClaimSubstituteVehicle", fields: [substitute_vehicle_id], references: [id])
+
+  @@unique([company_id, codigo])
+  @@index([company_id, status])
+  @@map("rent_claim")
+}
+
+model RentFuelTollLog {
+  id             String   @id @default(uuid())
+  company_id     String
+  vehicle_id     String
+  rental_id      String?
+  tipo           String   // ABASTECIMENTO | RECARGA_ELETRICA | PEDAGIO | ESTACIONAMENTO | TAG
+  data           DateTime @default(now())
+  km             Int?
+  litros_kwh     Decimal? @db.Decimal(10, 3)
+  valor          Decimal  @default(0) @db.Decimal(14, 2)
+  fornecedor     String?
+  tag_cartao     String?
+  local          String?
+  origem         String   @default("MANUAL") // MANUAL | TAG | CARTAO_COMBUSTIVEL | TELEMETRIA
+  transaction_id String?
+  created_date   DateTime @default(now())
+
+  company        BizCompany  @relation(fields: [company_id], references: [id], onDelete: Cascade)
+  vehicle        RentVehicle @relation(fields: [vehicle_id], references: [id], onDelete: Cascade)
+
+  @@index([company_id, vehicle_id])
+  @@map("rent_fuel_toll_log")
+}
+
+model RentAutomationRule {
+  id                 String   @id @default(uuid())
+  company_id         String
+  evento             String
+  nome               String
+  canal              String   @default("WHATSAPP") // WHATSAPP | EMAIL | N8N | GM_LEAD
+  ativo              Boolean  @default(true)
+  antecedencia_horas Int      @default(0)
+  horario_envio      String?
+  destinatario       String   @default("CLIENTE") // CLIENTE | CONDUTOR | OPERACIONAL | FINANCEIRO
+  template           String
+  created_date       DateTime @default(now())
+  updated_date       DateTime @updatedAt
+
+  company            BizCompany @relation(fields: [company_id], references: [id], onDelete: Cascade)
+
+  @@unique([company_id, evento])
+  @@map("rent_automation_rule")
+}
+
+model RentOutboxMessage {
+  id              String   @id @default(uuid())
+  company_id      String
+  evento          String
+  canal           String
+  destinatario    String
+  assunto         String?
+  conteudo        String
+  idempotency_key String   @unique
+  status          String   @default("SIMULADO_LOCAL") // SIMULADO_LOCAL | NA_FILA | ENVIADO | FALHA
+  tentativas      Int      @default(1)
+  erro            String?
+  modo            String   @default("DEMONSTRATIVO_LOCAL")
+  entidade_tipo   String?
+  entidade_id     String?
+  created_date    DateTime @default(now())
+
+  company         BizCompany @relation(fields: [company_id], references: [id], onDelete: Cascade)
+
+  @@index([company_id, created_date])
+  @@map("rent_outbox_message")
+}
+
+model RentIntegrationConfig {
+  id                    String    @id @default(uuid())
+  company_id            String
+  provedor              String    // SERPRO | SENATRAN | GM_LEAD | GM_LINK | MERCATTA_GROWTH | N8N | ASSINATURA_ELETRONICA | RASTREADOR | SITE_RESERVAS
+  ambiente              String    @default("HOMOLOGACAO") // HOMOLOGACAO | PRODUCAO
+  ativo                 Boolean   @default(false)
+  credenciais_cripto    String?   // AES-256-GCM
+  certificado_info      Json?
+  config_extra          Json?
+  ultima_sincronizacao  DateTime?
+  consumo_mes           Int       @default(0)
+  created_date          DateTime  @default(now())
+  updated_date          DateTime  @updatedAt
+
+  company               BizCompany @relation(fields: [company_id], references: [id], onDelete: Cascade)
+
+  @@unique([company_id, provedor])
+  @@map("rent_integration_config")
+}
+
+model RentIntegrationLog {
+  id           String   @id @default(uuid())
+  company_id   String
+  provedor     String
+  acao         String
+  status       String   @default("DEMONSTRATIVO") // SUCESSO | ERRO | RETENTATIVA | DEMONSTRATIVO
+  detalhes     Json?
+  created_date DateTime @default(now())
+
+  company      BizCompany @relation(fields: [company_id], references: [id], onDelete: Cascade)
+
+  @@index([company_id, provedor, created_date])
+  @@map("rent_integration_log")
+}
+
+model RentAlert {
+  id            String    @id @default(uuid())
+  company_id    String
+  categoria     String    // IPVA | LICENCIAMENTO | SEGURO | CNH | MULTA | INDICACAO_CONDUTOR | MANUTENCAO | QUILOMETRAGEM | CONTRATO | PAGAMENTO | DEVOLUCAO | ATRASO | OFICINA | VEICULO_INDISPONIVEL | RESERVA_SEM_VEICULO | BAIXA_RENTABILIDADE
+  prioridade    String    @default("MEDIA") // BAIXA | MEDIA | ALTA | CRITICA
+  titulo        String
+  descricao     String?
+  entidade_tipo String?
+  entidade_id   String?
+  responsavel   String?
+  status        String    @default("ABERTO") // ABERTO | EM_ANDAMENTO | RESOLVIDO
+  chave_unica   String    @unique
+  resolvido_em  DateTime?
+  resolvido_por String?
+  created_date  DateTime  @default(now())
+
+  company       BizCompany @relation(fields: [company_id], references: [id], onDelete: Cascade)
+
+  @@index([company_id, status, prioridade])
+  @@map("rent_alert")
+}
+
+model RentClientRequest {
+  id           String   @id @default(uuid())
+  company_id   String
+  client_id    String
+  rental_id    String?
+  tipo         String   // RENOVACAO | MANUTENCAO | ASSISTENCIA | SINISTRO | ATUALIZACAO_KM | AGENDAR_DEVOLUCAO
+  descricao    String?
+  dados        Json?
+  status       String   @default("ABERTA") // ABERTA | EM_ATENDIMENTO | CONCLUIDA | RECUSADA
+  created_date DateTime @default(now())
+  updated_date DateTime @updatedAt
+
+  company      BizCompany  @relation(fields: [company_id], references: [id], onDelete: Cascade)
+  client       BizClient   @relation(fields: [client_id], references: [id], onDelete: Cascade)
+  rental       RentRental? @relation(fields: [rental_id], references: [id])
+
+  @@index([company_id, client_id])
+  @@map("rent_client_request")
 }

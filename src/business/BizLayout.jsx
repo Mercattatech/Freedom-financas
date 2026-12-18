@@ -1,10 +1,12 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { NavLink, Link, useLocation } from 'react-router-dom';
 import { Toaster } from 'sonner';
 import { useTheme } from 'next-themes';
 import {
   LayoutDashboard, ArrowDownToLine, ArrowUpFromLine, Users, Truck, Package, FileSignature, Repeat, BarChart3, Clock3,
   Settings, ChevronsUpDown, Menu, X, Moon, Sun, Home, Plus, PiggyBank,
+  Car, CalendarCheck, CalendarRange, KeyRound, ClipboardCheck, Wrench, ShieldAlert, FileWarning, CircleDot,
+  TrendingUp, Receipt, Gauge, LogOut, SlidersHorizontal, ChevronDown, ChevronRight,
 } from 'lucide-react';
 import { useBiz } from './BizContext';
 import { cx } from './components/ui';
@@ -15,6 +17,65 @@ const NAV = [
   ['Comercial', [['propostas', 'Propostas', FileSignature], ['contratos', 'Contratos', Repeat], ['clientes', 'Clientes', Users]]],
   ['Operação', [['produtos', 'Produtos e estoque', Package], ['fornecedores', 'Fornecedores', Truck], ['equipe', 'Equipe e horas', Clock3]]],
   ['Análises', [['relatorios', 'DRE e margens', BarChart3, 'relatorios:read']]],
+];
+
+const RENT_GROUPS = [
+  {
+    key: 'op',
+    label: 'Operação',
+    items: [
+      ['locadora', 'Dashboard', Gauge, 'rent:read'],
+      ['locadora/disponibilidade', 'Disponibilidade', CalendarRange, 'rent:read'],
+      ['locadora/reservas', 'Reservas', CalendarCheck, 'rent:read'],
+      ['locadora/locacoes', 'Locações (Funil)', KeyRound, 'rent:read'],
+      ['locadora/contratos', 'Contratos', FileSignature, 'rent:read'],
+      ['locadora/entregas', 'Entregas e devoluções', Repeat, 'rent:read'],
+      ['locadora/clientes', 'Clientes e condutores', Users, 'rent:read'],
+      ['locadora/vistorias', 'Vistorias', ClipboardCheck, 'rent:read'],
+    ],
+  },
+  {
+    key: 'frota',
+    label: 'Frota e manutenção',
+    items: [
+      ['locadora/frota', 'Frota', Car, 'rent:read'],
+      ['locadora/oficina', 'Oficina', Wrench, 'rent:read'],
+      ['locadora/manutencoes', 'Manutenções', Settings, 'rent:read'],
+      ['locadora/pneus', 'Pneus', CircleDot, 'rent:read'],
+    ],
+  },
+  {
+    key: 'riscos',
+    label: 'Documentação e riscos',
+    items: [
+      ['locadora/documentacao', 'Documentação', FileWarning, 'rent:read'],
+      ['locadora/multas', 'Multas', ShieldAlert, 'rent:read'],
+      ['locadora/sinistros', 'Sinistros', ShieldAlert, 'rent:read'],
+    ],
+  },
+  {
+    key: 'fin',
+    label: 'Financeiro e ativos',
+    items: [
+      ['locadora/financeiro', 'Financeiro da frota', Receipt, 'rent:read'],
+      ['locadora/rentabilidade', 'Rentabilidade', TrendingUp, 'rent:read'],
+      ['locadora/desmobilizacao', 'Desmobilização', LogOut, 'rent:read'],
+    ],
+  },
+  {
+    key: 'rel',
+    label: 'Relatórios',
+    items: [
+      ['locadora/relatorios', 'Relatórios e IA', BarChart3, 'rent:read'],
+    ],
+  },
+  {
+    key: 'cfg',
+    label: 'Configurações',
+    items: [
+      ['locadora/configuracoes', 'Configurações', SlidersHorizontal, 'rent:read'],
+    ],
+  },
 ];
 
 function CompanySwitcher() {
@@ -28,18 +89,33 @@ function CompanySwitcher() {
         </span>
         <span className="min-w-0 flex-1">
           <span className="block text-[14px] font-bold text-white truncate">{company?.nome_fantasia || company?.razao_social}</span>
-          <span className="block text-xs text-[var(--side-ink)] truncate">{({ OWNER: 'Proprietário', ADMIN: 'Administrador', FINANCEIRO: 'Financeiro', COMERCIAL: 'Comercial', OPERACIONAL: 'Operacional', LEITURA: 'Somente leitura', COLABORADOR: 'Colaborador' })[company?.papel]}</span>
+          <span className="block text-xs text-[var(--side-ink)] truncate">
+            {({
+              OWNER: 'Proprietário', ADMIN: 'Administrador', GERENTE_FILIAL: 'Gerente de Filial',
+              GESTOR_FROTA: 'Gestor de Frota', ATENDENTE: 'Atendente', FINANCEIRO: 'Financeiro',
+              COMERCIAL: 'Comercial', OFICINA: 'Oficina', MULTAS: 'Multas', VISTORIADOR: 'Vistoriador',
+              OPERACIONAL: 'Operacional', CLIENTE_CORPORATIVO: 'Cliente Corporativo', AUDITOR: 'Auditor',
+              LEITURA: 'Somente leitura', COLABORADOR: 'Colaborador',
+            })[company?.papel] || company?.papel}
+          </span>
         </span>
         <ChevronsUpDown className="w-4 h-4 text-[var(--side-ink)]" />
       </button>
       {open && (
-        <div className="absolute left-0 right-0 top-full mt-1 rounded-lg bg-[var(--surface)] border border-[var(--line)] shadow-xl z-50 py-1">
+        <div className="absolute left-0 right-0 top-full mt-1 rounded-lg bg-[var(--surface)] border border-[var(--line)] shadow-xl z-50 py-1 max-h-72 overflow-y-auto">
           {companies.map((c) => (
-            <button key={c.id} onClick={() => { setCompanyId(c.id); setOpen(false); }} className={cx('w-full text-left px-3 py-2 text-sm hover:bg-[var(--paper)]', c.id === company?.id && 'font-bold')}>
-              {c.nome_fantasia || c.razao_social}
+            <button key={c.id} onClick={() => { setCompanyId(c.id); setOpen(false); }} className={cx('w-full text-left px-3 py-2 text-sm hover:bg-[var(--paper)] flex items-center justify-between gap-2', c.id === company?.id && 'font-bold')}>
+              <span className="truncate">{c.nome_fantasia || c.razao_social}</span>
+              {(c.modulos_ativos || []).includes('LOCADORA_VEICULOS') && (
+                <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-[var(--result-soft)] text-[var(--result)] shrink-0">RENT</span>
+              )}
             </button>
           ))}
-          {company?.papel !== 'COLABORADOR' && <Link to="/empresas/nova" onClick={() => setOpen(false)} className="flex items-center gap-2 px-3 py-2 text-sm text-[var(--result)] font-semibold hover:bg-[var(--paper)] border-t border-[var(--line)]"><Plus className="w-4 h-4" />Nova empresa</Link>}
+          {company?.papel !== 'COLABORADOR' && (
+            <Link to="/empresas/nova" onClick={() => setOpen(false)} className="flex items-center gap-2 px-3 py-2 text-sm text-[var(--result)] font-semibold hover:bg-[var(--paper)] border-t border-[var(--line)]">
+              <Plus className="w-4 h-4" />Nova empresa
+            </Link>
+          )}
         </div>
       )}
     </div>
@@ -47,10 +123,68 @@ function CompanySwitcher() {
 }
 
 function SideNav({ onNavigate }) {
-  const { can, papel } = useBiz();
+  const { can, papel, hasModule } = useBiz();
+  const loc = useLocation();
+  const rentActive = hasModule('LOCADORA_VEICULOS');
+  const findGroupForPath = (path) => {
+    const clean = path.replace(/^\/empresas\/?/, '');
+    for (const grp of RENT_GROUPS) {
+      if (grp.items.some(([to]) => (to === 'locadora' ? clean === 'locadora' : clean.startsWith(to)))) return grp.key;
+    }
+    return 'op';
+  };
+  const [openGroup, setOpenGroup] = useState(() => findGroupForPath(loc.pathname));
+  useEffect(() => {
+    if (loc.pathname.startsWith('/empresas/locadora')) {
+      setOpenGroup(findGroupForPath(loc.pathname));
+    }
+  }, [loc.pathname]);
   const nav = papel === 'COLABORADOR' ? NAV.filter(([g]) => g === 'Financeiro') : NAV;
+
   return (
     <nav className="flex-1 overflow-y-auto px-3 py-2" aria-label="Módulo Empresas">
+      {rentActive && papel !== 'COLABORADOR' && (
+        <div className="mb-3 pb-3 border-b border-white/10">
+          <div className="px-2.5 mb-1.5 flex items-center justify-between">
+            <span className="text-[11px] font-extrabold uppercase tracking-wider text-emerald-400">Freedom Rent</span>
+            <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 font-semibold">Ativo</span>
+          </div>
+          {RENT_GROUPS.map((grp) => {
+            const visible = grp.items.filter(([, , , perm]) => !perm || can(perm));
+            if (!visible.length) return null;
+            const hasActiveRoute = visible.some(([to]) => (to === 'locadora' ? loc.pathname === '/empresas/locadora' : loc.pathname.startsWith(`/empresas/${to}`)));
+            const isOpen = openGroup === grp.key || hasActiveRoute;
+            return (
+              <div key={grp.key} className="mb-1.5">
+                <button
+                  type="button"
+                  onClick={() => setOpenGroup((p) => (p === grp.key ? null : grp.key))}
+                  className="w-full flex items-center justify-between px-2.5 py-1 text-xs font-semibold text-[#7D879B] hover:text-white"
+                >
+                  <span>{grp.label}</span>
+                  {isOpen ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
+                </button>
+                {isOpen && visible.map(([to, label, Icon]) => (
+                  <NavLink
+                    key={to}
+                    to={`/empresas/${to}`}
+                    end={to === 'locadora'}
+                    onClick={onNavigate}
+                    className={({ isActive }) => cx(
+                      'flex items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-[13.5px] font-medium transition',
+                      isActive ? 'bg-[var(--side-active)] text-white' : 'text-[var(--side-ink)] hover:text-white hover:bg-[var(--side-active)]/60',
+                    )}
+                  >
+                    <Icon className="w-[16px] h-[16px] shrink-0" strokeWidth={1.8} />
+                    <span className="truncate">{label}</span>
+                  </NavLink>
+                ))}
+              </div>
+            );
+          })}
+        </div>
+      )}
+
       {nav.map(([group, items]) => {
         const visible = items.filter(([, , , perm]) => !perm || can(perm));
         if (!visible.length) return null;
@@ -58,8 +192,16 @@ function SideNav({ onNavigate }) {
           <div key={group || 'top'} className="mb-4">
             {group && <p className="px-2.5 mb-1 text-xs font-semibold text-[#7D879B]">{group}</p>}
             {visible.map(([to, label, Icon]) => (
-              <NavLink key={to} to={`/empresas${to ? `/${to}` : ''}`} end={!to} onClick={onNavigate}
-                className={({ isActive }) => cx('flex items-center gap-3 rounded-lg px-2.5 py-2 text-[14px] font-medium transition', isActive ? 'bg-[var(--side-active)] text-white' : 'text-[var(--side-ink)] hover:text-white hover:bg-[var(--side-active)]/60')}>
+              <NavLink
+                key={to}
+                to={`/empresas${to ? `/${to}` : ''}`}
+                end={!to}
+                onClick={onNavigate}
+                className={({ isActive }) => cx(
+                  'flex items-center gap-3 rounded-lg px-2.5 py-2 text-[14px] font-medium transition',
+                  isActive ? 'bg-[var(--side-active)] text-white' : 'text-[var(--side-ink)] hover:text-white hover:bg-[var(--side-active)]/60',
+                )}
+              >
                 <Icon className="w-[18px] h-[18px]" strokeWidth={1.8} />{label}
               </NavLink>
             ))}
@@ -105,7 +247,7 @@ export default function BizLayout({ children }) {
           <button className="flex-1 bg-black/50" onClick={() => setMobile(false)} aria-label="Fechar menu"><X className="w-6 h-6 text-white ml-auto mr-4" /></button>
         </div>
       )}
-      <main key={loc.pathname} className="px-4 sm:px-6 lg:px-10 py-6 lg:py-8 max-w-[1360px]">{children}</main>
+      <main key={loc.pathname} className="px-4 sm:px-6 lg:px-10 py-6 lg:py-8 max-w-[1440px]">{children}</main>
       <Toaster richColors position="top-right" />
     </div>
   );

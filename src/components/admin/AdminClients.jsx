@@ -2,18 +2,24 @@ import React, { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { Loader2, Plus, X, Check, Search, Users, Building2, Phone, Trash2, KeyRound, Lock, Unlock, Copy, ShieldCheck, UserCog, Bot } from 'lucide-react';
+import { Loader2, Plus, X, Check, Search, Users, Building2, Phone, Trash2, KeyRound, Lock, Unlock, Copy, ShieldCheck, UserCog, Bot, Layers, SlidersHorizontal, History } from 'lucide-react';
 import { toast } from 'sonner';
+
+const API_BASE = import.meta.env.VITE_API_URL || '/api';
 
 async function api(path, opts = {}) {
   const token = (localStorage.getItem('freedom_access_token') || localStorage.getItem('access_token'));
-  const res = await fetch(`/api/admin/clientes${path}`, {
+  const res = await fetch(`${API_BASE}/admin/clientes${path}`, {
     ...opts,
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
     body: opts.body ? JSON.stringify(opts.body) : undefined,
   });
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.message || `Erro ${res.status}`);
+  if (!res.ok) {
+    const err = new Error(data.message || `Erro ${res.status}`);
+    if (data.details) err.details = data.details;
+    throw err;
+  }
   return data;
 }
 
@@ -225,9 +231,13 @@ function PersonalTab() {
 // ───────────────────────── EMPRESARIAL ─────────────────────────
 function CompanyForm({ onClose }) {
   const qc = useQueryClient();
-  const [f, setF] = useState({ razao_social: '', nome_fantasia: '', cnpj: '', telefone: '', plano: 'PRO', admin: { full_name: '', email: '', password: '' } });
+  const [f, setF] = useState({ razao_social: '', nome_fantasia: '', cnpj: '', telefone: '', plano: 'PRO', modulos: [], admin: { full_name: '', email: '', password: '' } });
   const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
   const setA = (k) => (e) => setF({ ...f, admin: { ...f.admin, [k]: e.target.value } });
+  const toggleMod = (code) => setF((p) => ({
+    ...p,
+    modulos: p.modulos.includes(code) ? p.modulos.filter((m) => m !== code) : [...p.modulos, code],
+  }));
   const save = useMutation({
     mutationFn: () => api('/empresas', { method: 'POST', body: f }),
     onSuccess: (r) => { showCredentials(r.admin.email, r.admin.senha_provisoria); qc.invalidateQueries({ queryKey: ['adm-empresas'] }); onClose(); },
@@ -245,6 +255,16 @@ function CompanyForm({ onClose }) {
             {['TRIAL', 'ESSENCIAL', 'PRO', 'ENTERPRISE'].map((p) => <option key={p} value={p}>{p}</option>)}
           </select>
         </div>
+        <div className="md:col-span-2 rounded-xl border border-slate-800 bg-slate-800/40 p-3.5 space-y-2">
+          <p className="text-xs font-bold text-slate-300 uppercase tracking-wide">Módulos contratados pelo cliente</p>
+          <label className="flex items-start gap-2.5 text-sm text-slate-200 cursor-pointer">
+            <input type="checkbox" checked={f.modulos.includes('LOCADORA_VEICULOS')} onChange={() => toggleMod('LOCADORA_VEICULOS')} className="mt-1 w-4 h-4 accent-emerald-500" />
+            <span>
+              <b className="text-emerald-300">Freedom Rent — Gestão de Locadoras de Veículos</b>
+              <span className="block text-xs text-slate-400">Libera frota, reservas, contratos, vistorias, oficina, multas, sinistros, financeiro e rentabilidade na empresa.</span>
+            </span>
+          </label>
+        </div>
         <p className="md:col-span-2 text-sm font-bold text-slate-200 pt-2 flex items-center gap-2"><ShieldCheck className="w-4 h-4 text-emerald-400" />Administrador principal (acesso total + MCP)</p>
         <div><Label>Nome *</Label><Input required value={f.admin.full_name} onChange={setA('full_name')} className={inputCls} /></div>
         <div><Label>E-mail (login) *</Label><Input required type="email" value={f.admin.email} onChange={setA('email')} className={inputCls} /></div>
@@ -258,10 +278,194 @@ function CompanyForm({ onClose }) {
   );
 }
 
+function CompanyModulesPanel({ company }) {
+  const qc = useQueryClient();
+  const [editing, setEditing] = useState(null);
+  const [showHist, setShowHist] = useState(false);
+
+  const q = useQuery({
+    queryKey: ['adm-empresa-modulos', company.id],
+    queryFn: () => api(`/empresas/${company.id}/modulos`),
+  });
+
+  const invalidateAll = () => {
+    qc.invalidateQueries({ queryKey: ['adm-empresa-modulos', company.id] });
+    qc.invalidateQueries({ queryKey: ['adm-empresas'] });
+    qc.invalidateQueries({ queryKey: ['biz', 'companies'] });
+    qc.invalidateQueries({ queryKey: ['biz', 'modules'] });
+  };
+
+  const toggleM = useMutation({
+    mutationFn: async ({ code, ativo }) => {
+      const body = { ativo, motivo: ativo ? 'Ativado pelo Admin do aplicativo' : 'Desativado pelo Admin do aplicativo' };
+      try {
+        return await api(`/empresas/${company.id}/modulos/${code}/toggle`, { method: 'POST', body });
+      } catch (err) {
+        if (!ativo && err.details?.requires_confirmation) {
+          const ok = window.confirm(`${err.message}\n\nDeseja prosseguir com a desativação mesmo assim? Todos os dados serão preservados.`);
+          if (!ok) return { cancelled: true };
+          return api(`/empresas/${company.id}/modulos/${code}/toggle`, { method: 'POST', body: { ...body, confirmar_com_contratos_ativos: true } });
+        }
+        throw err;
+      }
+    },
+    onSuccess: (res) => {
+      if (res?.cancelled) return;
+      toast.success(res?.module?.ativo ? 'Módulo ativado para a empresa.' : 'Módulo desativado. Dados preservados.');
+      invalidateAll();
+    },
+    onError: (e) => toast.error(e.message),
+  });
+
+  const saveLimits = useMutation({
+    mutationFn: ({ code, ...body }) => api(`/empresas/${company.id}/modulos/${code}/limits`, { method: 'PUT', body }),
+    onSuccess: () => {
+      toast.success('Limites e plano atualizados');
+      setEditing(null);
+      invalidateAll();
+    },
+    onError: (e) => toast.error(e.message),
+  });
+
+  const mods = q.data?.modules || [];
+  const history = q.data?.history || [];
+
+  return (
+    <div className="mt-4 pt-4 border-t border-slate-800 space-y-3">
+      <div className="flex items-center justify-between gap-2">
+        <p className="text-xs font-bold text-slate-300 uppercase tracking-wide flex items-center gap-1.5">
+          <Layers className="w-3.5 h-3.5 text-emerald-400" />Módulos Contratados — Controle Exclusivo do Admin
+        </p>
+        <Button size="sm" variant="ghost" onClick={() => setShowHist(!showHist)} className="text-xs text-slate-400 hover:text-white h-7 px-2">
+          <History className="w-3.5 h-3.5 mr-1" />{showHist ? 'Ocultar histórico' : `Histórico (${history.length})`}
+        </Button>
+      </div>
+
+      {q.isLoading ? (
+        <div className="py-4 flex justify-center"><Loader2 className="w-5 h-5 animate-spin text-emerald-500" /></div>
+      ) : q.error ? (
+        <p className="text-xs text-red-400">{q.error.message}</p>
+      ) : (
+        <div className="space-y-2.5">
+          {mods.map((m) => {
+            const isEd = editing?.code === m.codigo;
+            return (
+              <div key={m.codigo} className={`rounded-xl border p-3.5 ${m.ativo ? 'border-emerald-500/40 bg-emerald-950/20' : 'border-slate-800 bg-slate-800/50'}`}>
+                <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-bold text-sm text-white">{m.nome}</span>
+                      <span className={`text-[11px] px-2 py-0.5 rounded font-semibold ${m.ativo ? 'bg-emerald-500/20 text-emerald-300' : m.disponivel ? 'bg-slate-700 text-slate-300' : 'bg-amber-500/20 text-amber-300'}`}>
+                        {m.ativo ? 'ATIVO' : m.disponivel ? 'INATIVO' : 'ROADMAP'}
+                      </span>
+                      {m.pendente_encerramento && (
+                        <span className="text-[11px] px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 font-semibold">Encerramento pendente</span>
+                      )}
+                    </div>
+                    <p className="text-xs text-slate-400">{m.descricao}</p>
+                    {m.disponivel && (
+                      <div className="flex flex-wrap gap-3 text-[11px] text-slate-300 pt-0.5">
+                        <span>Plano: <b>{m.plano_vinculado || company.plano}</b> ({m.origem || 'PLANO'})</span>
+                        <span>Veículos: <b>{m.uso?.veiculos ?? 0}</b> / {m.limites?.limite_veiculos ?? 'Ilimitado'}</span>
+                        <span>Usuários: <b>{m.uso?.usuarios ?? 0}</b> / {m.limites?.limite_usuarios ?? 'Ilimitado'}</span>
+                        <span>Filiais: <b>{m.uso?.filiais ?? 0}</b> / {m.limites?.limite_filiais ?? 'Ilimitado'}</span>
+                      </div>
+                    )}
+                  </div>
+                  {m.disponivel && (
+                    <div className="flex flex-wrap gap-2 shrink-0">
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        className="border-slate-700 text-slate-200 hover:bg-slate-800 h-8"
+                        onClick={() => setEditing(isEd ? null : {
+                          code: m.codigo,
+                          plano_vinculado: m.plano_vinculado || company.plano || 'PRO',
+                          origem: m.origem || 'PLANO',
+                          limite_veiculos: m.limites?.limite_veiculos ?? '',
+                          limite_usuarios: m.limites?.limite_usuarios ?? '',
+                          limite_filiais: m.limites?.limite_filiais ?? '',
+                          motivo: '',
+                        })}
+                      >
+                        <SlidersHorizontal className="w-3.5 h-3.5 mr-1" />Limites e Plano
+                      </Button>
+                      <Button
+                        size="sm"
+                        disabled={toggleM.isPending}
+                        className={m.ativo ? 'bg-red-600/80 hover:bg-red-600 text-white h-8' : 'bg-emerald-600 hover:bg-emerald-500 text-white h-8'}
+                        onClick={() => toggleM.mutate({ code: m.codigo, ativo: !m.ativo })}
+                      >
+                        {m.ativo ? 'Desativar módulo' : 'Ativar módulo'}
+                      </Button>
+                    </div>
+                  )}
+                </div>
+
+                {isEd && (
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      saveLimits.mutate({
+                        code: editing.code,
+                        plano_vinculado: editing.plano_vinculado,
+                        origem: editing.origem,
+                        limite_veiculos: editing.limite_veiculos === '' ? null : Number(editing.limite_veiculos),
+                        limite_usuarios: editing.limite_usuarios === '' ? null : Number(editing.limite_usuarios),
+                        limite_filiais: editing.limite_filiais === '' ? null : Number(editing.limite_filiais),
+                        motivo: editing.motivo || 'Ajuste de limites pelo Admin do app',
+                      });
+                    }}
+                    className="mt-3 pt-3 border-t border-slate-700/70 grid grid-cols-2 md:grid-cols-6 gap-2 items-end"
+                  >
+                    <div>
+                      <Label>Plano</Label>
+                      <select value={editing.plano_vinculado} onChange={(e) => setEditing({ ...editing, plano_vinculado: e.target.value })} className="w-full h-9 rounded-md px-2 bg-slate-900 border border-slate-700 text-white text-xs">
+                        {['TRIAL', 'ESSENCIAL', 'PRO', 'ENTERPRISE'].map((p) => <option key={p} value={p}>{p}</option>)}
+                      </select>
+                    </div>
+                    <div>
+                      <Label>Origem</Label>
+                      <select value={editing.origem} onChange={(e) => setEditing({ ...editing, origem: e.target.value })} className="w-full h-9 rounded-md px-2 bg-slate-900 border border-slate-700 text-white text-xs">
+                        <option value="PLANO">Incluso no Plano</option>
+                        <option value="ADICIONAL">Adicional</option>
+                        <option value="CORTESIA">Cortesia</option>
+                      </select>
+                    </div>
+                    <div><Label>Limite veículos</Label><Input type="number" min="0" value={editing.limite_veiculos} onChange={(e) => setEditing({ ...editing, limite_veiculos: e.target.value })} placeholder="Ilimitado" className={`${inputCls} h-9 text-xs`} /></div>
+                    <div><Label>Limite usuários</Label><Input type="number" min="0" value={editing.limite_usuarios} onChange={(e) => setEditing({ ...editing, limite_usuarios: e.target.value })} placeholder="Ilimitado" className={`${inputCls} h-9 text-xs`} /></div>
+                    <div><Label>Limite filiais</Label><Input type="number" min="0" value={editing.limite_filiais} onChange={(e) => setEditing({ ...editing, limite_filiais: e.target.value })} placeholder="Ilimitado" className={`${inputCls} h-9 text-xs`} /></div>
+                    <div className="flex gap-1.5">
+                      <Button type="submit" size="sm" disabled={saveLimits.isPending} className="bg-emerald-600 hover:bg-emerald-500 h-9 flex-1 text-xs">Salvar</Button>
+                      <Button type="button" size="sm" variant="ghost" onClick={() => setEditing(null)} className="text-slate-400 h-9 px-2 text-xs">Cancelar</Button>
+                    </div>
+                  </form>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {showHist && (
+        <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-3 space-y-1.5 max-h-48 overflow-y-auto">
+          {!history.length ? <p className="text-xs text-slate-500">Nenhuma alteração registrada.</p> : history.map((h) => (
+            <div key={h.id} className="flex flex-wrap justify-between gap-2 text-xs text-slate-300 border-b border-slate-800/70 pb-1 last:border-0">
+              <span><b>{h.acao}</b> ({h.module_code}) {h.motivo ? `— ${h.motivo}` : ''}</span>
+              <span className="text-slate-500">{h.user_email || 'Sistema'} · {fmtDate(h.created_date)}</span>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function CompanyRow({ c }) {
   const qc = useQueryClient();
   const refresh = () => qc.invalidateQueries({ queryKey: ['adm-empresas'] });
   const [open, setOpen] = useState(false);
+  const [openModules, setOpenModules] = useState(false);
   const [nu, setNu] = useState({ full_name: '', email: '', password: '', papel: 'COLABORADOR' });
   const addUser = useMutation({
     mutationFn: () => api(`/empresas/${c.id}/usuarios`, { method: 'POST', body: nu }),
@@ -271,23 +475,32 @@ function CompanyRow({ c }) {
   const updMember = useMutation({ mutationFn: ({ id, ...body }) => api(`/empresas/${c.id}/usuarios/${id}`, { method: 'PUT', body }), onSuccess: () => { toast.success('Acesso atualizado'); refresh(); }, onError: (e) => toast.error(e.message) });
   const updCompany = useMutation({ mutationFn: (body) => api(`/empresas/${c.id}`, { method: 'PUT', body }), onSuccess: () => { toast.success('Empresa atualizada'); refresh(); }, onError: (e) => toast.error(e.message) });
   const ativos = c.members.filter((m) => m.ativo);
+  const rentMod = (c.modules || []).find((m) => m.module_code === 'LOCADORA_VEICULOS');
   return (
     <Card className={`p-5 ${!c.ativo ? 'opacity-60' : ''}`}>
       <div className="flex flex-col md:flex-row md:items-center gap-4">
         <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-indigo-600 to-violet-700 flex items-center justify-center text-white shrink-0"><Building2 className="w-5 h-5" /></div>
         <div className="flex-1 min-w-0">
-          <div className="flex flex-wrap items-center gap-2"><span className="font-bold text-white">{c.nome_fantasia || c.razao_social}</span><span className="text-xs px-2 py-0.5 rounded bg-slate-800 text-slate-300">{c.plano}</span>{!c.ativo && <span className="text-xs px-2 py-0.5 rounded bg-red-500/20 text-red-300">Desativada</span>}</div>
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="font-bold text-white">{c.nome_fantasia || c.razao_social}</span>
+            <span className="text-xs px-2 py-0.5 rounded bg-slate-800 text-slate-300">{c.plano}</span>
+            {rentMod?.ativo && <span className="text-xs px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 font-semibold">Freedom Rent</span>}
+            {rentMod?.pendente_encerramento && <span className="text-xs px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 font-semibold">Encerramento pendente</span>}
+            {!c.ativo && <span className="text-xs px-2 py-0.5 rounded bg-red-500/20 text-red-300">Desativada</span>}
+          </div>
           <div className="flex flex-wrap gap-3 text-xs text-slate-400 mt-1">
             <span>{c.razao_social}</span>{c.cnpj && <span>CNPJ {c.cnpj}</span>}
             <span>👤 {ativos.filter((m) => m.papel !== 'COLABORADOR').length} admin · {ativos.filter((m) => m.papel === 'COLABORADOR').length} colaborador(es)</span>
             <span>Desde {fmtDate(c.created_date)}</span>
           </div>
         </div>
-        <div className="flex gap-2 shrink-0">
+        <div className="flex flex-wrap gap-2 shrink-0">
+          <Button size="sm" variant="outline" onClick={() => setOpenModules(!openModules)} className={`border-slate-700 hover:bg-slate-800 ${openModules ? 'bg-slate-800 text-emerald-300 border-emerald-500/40' : 'text-slate-300'}`}><Layers className="w-4 h-4 mr-1" />{openModules ? 'Fechar Módulos' : 'Módulos'}</Button>
           <Button size="sm" variant="outline" onClick={() => setOpen(!open)} className="border-slate-700 text-slate-300 hover:bg-slate-800"><Users className="w-4 h-4 mr-1" />{open ? 'Fechar' : 'Usuários'}</Button>
           <Button size="sm" variant="ghost" title={c.ativo ? 'Desativar empresa' : 'Reativar empresa'} onClick={() => confirm(c.ativo ? 'Desativar esta empresa? Ninguém conseguirá acessar.' : 'Reativar esta empresa?') && updCompany.mutate({ ativo: !c.ativo })} className={c.ativo ? 'text-slate-400 hover:text-red-400' : 'text-emerald-400'}>{c.ativo ? <Lock className="w-4 h-4" /> : <Unlock className="w-4 h-4" />}</Button>
         </div>
       </div>
+      {openModules && <CompanyModulesPanel company={c} />}
       {open && (
         <div className="mt-4 pt-4 border-t border-slate-800 space-y-4">
           <div className="space-y-2">

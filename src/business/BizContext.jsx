@@ -4,11 +4,25 @@ import { toast } from 'sonner';
 import { biz, companyStore } from './api';
 
 const MATRIX = {
-  OWNER: ['*'], ADMIN: ['*'],
-  FINANCEIRO: ['financeiro:write', 'cadastros:write', 'contratos:write', 'relatorios:read', 'operacional:write', 'comercial:write', 'clientes:write'],
-  COMERCIAL: ['comercial:write', 'clientes:write'],
-  OPERACIONAL: ['operacional:write'],
-  LEITURA: ['relatorios:read'],
+  OWNER: ['*'],
+  ADMIN: ['*'],
+  GERENTE_FILIAL: [
+    'financeiro:write', 'cadastros:write', 'contratos:write', 'relatorios:read',
+    'operacional:write', 'comercial:write', 'clientes:write',
+    'rent:read', 'rent:fleet:write', 'rent:ops:write', 'rent:contracts:write',
+    'rent:workshop:write', 'rent:fines:write', 'rent:finance:write', 'rent:config:write',
+  ],
+  GESTOR_FROTA: ['cadastros:write', 'operacional:write', 'relatorios:read', 'rent:read', 'rent:fleet:write', 'rent:ops:write', 'rent:workshop:write', 'rent:fines:write'],
+  ATENDENTE: ['clientes:write', 'comercial:write', 'operacional:write', 'rent:read', 'rent:ops:write', 'rent:contracts:write'],
+  FINANCEIRO: ['financeiro:write', 'cadastros:write', 'contratos:write', 'relatorios:read', 'operacional:write', 'comercial:write', 'clientes:write', 'rent:read', 'rent:contracts:write', 'rent:finance:write'],
+  COMERCIAL: ['comercial:write', 'clientes:write', 'rent:read', 'rent:ops:write', 'rent:contracts:write'],
+  OFICINA: ['operacional:write', 'rent:read', 'rent:workshop:write'],
+  MULTAS: ['rent:read', 'rent:fines:write'],
+  VISTORIADOR: ['operacional:write', 'rent:read', 'rent:ops:write'],
+  OPERACIONAL: ['operacional:write', 'rent:read', 'rent:fleet:write', 'rent:ops:write'],
+  CLIENTE_CORPORATIVO: ['rent:portal:read'],
+  AUDITOR: ['relatorios:read', 'rent:read', 'config:read'],
+  LEITURA: ['relatorios:read', 'rent:read'],
   COLABORADOR: ['financeiro:write'],
 };
 
@@ -23,6 +37,13 @@ export function BizProvider({ children }) {
   const current = companies.find((c) => c.id === companyId) || companies[0] || null;
   if (current && current.id !== companyId) companyStore.set(current.id);
 
+  const meQ = useQuery({
+    queryKey: ['biz', current?.id, 'me'],
+    queryFn: () => biz('/me'),
+    enabled: !!current?.id,
+    staleTime: 60_000,
+  });
+
   const setCompanyId = useCallback((id) => {
     companyStore.set(id);
     setCompanyIdState(id);
@@ -31,9 +52,29 @@ export function BizProvider({ children }) {
 
   const value = useMemo(() => {
     const papel = current?.papel;
-    const can = (perm) => { const l = MATRIX[papel] || []; return l.includes('*') || l.includes(perm); };
-    return { companies, company: current, companyId: current?.id, papel, can, setCompanyId, loading: companiesQ.isLoading, error: companiesQ.error, refetchCompanies: companiesQ.refetch };
-  }, [companies, current, companiesQ.isLoading, companiesQ.error, companiesQ.refetch, setCompanyId]);
+    const modulosAtivos = current?.modulos_ativos || [];
+    const can = (perm) => {
+      const l = MATRIX[papel] || [];
+      if (l.includes('*') || l.includes(perm)) return true;
+      if (perm === 'rent:read' && l.some((p) => p.startsWith('rent:') && p !== 'rent:portal:read')) return true;
+      return false;
+    };
+    const hasModule = (code) => modulosAtivos.includes(code);
+    return {
+      companies,
+      company: current,
+      companyId: current?.id,
+      papel,
+      isPlatformAdmin: !!meQ.data?.is_platform_admin,
+      modulosAtivos,
+      hasModule,
+      can,
+      setCompanyId,
+      loading: companiesQ.isLoading,
+      error: companiesQ.error,
+      refetchCompanies: companiesQ.refetch,
+    };
+  }, [companies, current, meQ.data?.is_platform_admin, companiesQ.isLoading, companiesQ.error, companiesQ.refetch, setCompanyId]);
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
