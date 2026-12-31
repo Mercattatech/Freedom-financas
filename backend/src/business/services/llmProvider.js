@@ -126,7 +126,7 @@ async function fetchGeminiModels(apiKey, forceRefresh = false) {
   const payload = await res.json();
   const rawList = Array.isArray(payload?.models) ? payload.models : [];
 
-  const EXCLUDE_RE = /(embedding|aqa|imagen|veo|tts|image|robotics|computer-use|vision|bison|gecko|nano|customtools|-001|thinking-exp|learnlm|gemma|audio|live|native-audio)/i;
+  const EXCLUDE_RE = /(embedding|aqa|imagen|veo|tts|image|robotics|computer-use|vision|bison|gecko|nano|customtools|-001|thinking-exp|learnlm|gemma|audio|live|native-audio|transcribe|omni|argon|carbon|helium|hydrogen|neon|lyria|antigravity|deep-research)/i;
 
   const filtered = rawList
     .filter((m) => Array.isArray(m.supportedGenerationMethods) && m.supportedGenerationMethods.includes('generateContent'))
@@ -167,20 +167,23 @@ async function fetchGeminiModels(apiKey, forceRefresh = false) {
   const previewPro = enriched.filter((m) => m.tier === 'deep' && m.preview).map((m) => m.id);
 
   const uniq = (arr) => [...new Set(arr.filter(Boolean))];
+  const preferredFast = ['gemini-flash-latest', 'gemini-3-flash-preview', 'gemini-flash-lite-latest', 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite'].filter((id) => ids.includes(id));
+  const preferredDeep = ['gemini-pro-latest', 'gemini-3.1-pro-preview', 'gemini-flash-latest', 'gemini-3-flash-preview', 'gemini-flash-lite-latest'].filter((id) => ids.includes(id));
+
   const fastCandidates = uniq([
-    ids.includes('gemini-flash-latest') ? 'gemini-flash-latest' : null,
+    ...preferredFast,
     ...stableFlash,
     ...previewFlash,
-    'gemini-2.5-flash',
-    'gemini-2.0-flash',
+    'gemini-3.5-flash-lite',
+    'gemini-flash-lite-latest',
   ]);
   const deepCandidates = uniq([
-    ids.includes('gemini-pro-latest') ? 'gemini-pro-latest' : null,
+    ...preferredDeep,
     ...stablePro,
     ...previewPro,
     ...stableFlash,
-    'gemini-2.5-pro',
-    'gemini-2.5-flash',
+    ...previewFlash,
+    'gemini-3.5-flash-lite',
   ]);
 
   const data = {
@@ -490,7 +493,9 @@ function buildExecutionPlan(keys, { geminiCat, openaiCat }, tier, requestedProvi
   if (!providerAtivo) {
     throw new HttpError(400, 'Nenhuma chave de IA configurada. Cadastre uma chave do Google Gemini ou OpenAI em Configurações › Controle por IA.');
   }
-  const order = [providerAtivo, ...available.filter((p) => p !== providerAtivo)];
+  const req = String(requestedProvider || '').toUpperCase();
+  const explicit = ['GEMINI', 'OPENAI'].includes(req) && available.includes(req);
+  const order = explicit ? [providerAtivo] : [providerAtivo, ...available.filter((p) => p !== providerAtivo)];
   const prefModel = tier === 'deep' ? keys.modelDeepPref : keys.modelFastPref;
 
   return order.map((provider) => {
@@ -501,13 +506,26 @@ function buildExecutionPlan(keys, { geminiCat, openaiCat }, tier, requestedProvi
   });
 }
 
-async function callGeminiRest(apiKey, model, payload) {
+async function callGeminiRest(apiKey, model, payload, timeoutMs = 15000) {
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
-  const res = await fetch(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload),
-  });
+  const ac = new AbortController();
+  const timer = setTimeout(() => ac.abort(), timeoutMs);
+  let res;
+  try {
+    res = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+      signal: ac.signal,
+    });
+  } catch (err) {
+    if (err?.name === 'AbortError') {
+      throw new Error(`Gemini (${model}): timeout após ${Math.round(timeoutMs / 1000)}s`);
+    }
+    throw err;
+  } finally {
+    clearTimeout(timer);
+  }
   if (!res.ok) {
     const txt = await res.text().catch(() => '');
     let msg = txt.slice(0, 260);
@@ -553,9 +571,13 @@ async function generateJson(ctx, { systemPrompt, userContent, tier = 'fast', pro
   ]);
   const plan = buildExecutionPlan(keys, { geminiCat, openaiCat }, tier, provider);
 
-  let lastError = null;
-  for (const step of plan) {
-    for (const model of step.models.slice(0, 3)) {
+  const primaryErrors = [];
+  const fallbackErrors = [];
+  const timeoutMs = tier === 'deep' ? 25000 : 15000;
+  for (let sIdx = 0; sIdx < plan.length; sIdx += 1) {
+    const step = plan[sIdx];
+    const bucket = sIdx === 0 ? primaryErrors : fallbackErrors;
+    for (const model of step.models.slice(0, 5)) {
       try {
         if (step.provider === 'GEMINI') {
           const data = await callGeminiRest(step.apiKey, model, {
@@ -565,7 +587,7 @@ async function generateJson(ctx, { systemPrompt, userContent, tier = 'fast', pro
               responseMimeType: 'application/json',
               temperature: 0.3,
             },
-          });
+          }, timeoutMs);
           const text = extractGeminiText(data);
           if (text) return { text, provider: 'GEMINI', model };
           throw new Error(`Resposta vazia do modelo ${model}`);
@@ -585,12 +607,13 @@ async function generateJson(ctx, { systemPrompt, userContent, tier = 'fast', pro
           throw new Error(`Resposta vazia do modelo ${model}`);
         }
       } catch (e) {
-        lastError = e;
+        bucket.push(e.message);
         console.warn(`[llmProvider generateJson fallback] ${step.provider}/${model}:`, e.message);
       }
     }
   }
-  throw new HttpError(502, `Falha ao gerar resposta com IA: ${lastError?.message || 'erro desconhecido'}`);
+  const errMsg = primaryErrors[0] || fallbackErrors[0] || 'erro desconhecido';
+  throw new HttpError(502, `Falha ao gerar resposta com IA: ${errMsg}`);
 }
 
 async function runOpenAIChatWithTools({ apiKey, model, systemPrompt, messages, tools, onToolCall, maxRounds }) {
@@ -653,7 +676,7 @@ async function runOpenAIChatWithTools({ apiKey, model, systemPrompt, messages, t
   return { reply, tools_used: toolsUsed, provider: 'OPENAI', model };
 }
 
-async function runGeminiChatWithTools({ apiKey, model, systemPrompt, messages, tools, onToolCall, maxRounds }) {
+async function runGeminiChatWithTools({ apiKey, model, systemPrompt, messages, tools, onToolCall, maxRounds, timeoutMs = 15000 }) {
   const geminiTools = toGeminiToolDeclarations(tools);
   const contents = messages.map((m) => ({
     role: m.role === 'assistant' ? 'model' : 'user',
@@ -668,7 +691,7 @@ async function runGeminiChatWithTools({ apiKey, model, systemPrompt, messages, t
       contents,
       ...(geminiTools ? { tools: geminiTools } : {}),
       generationConfig: { temperature: 0.3 },
-    });
+    }, timeoutMs);
 
     const candidateContent = data?.candidates?.[0]?.content;
     const calls = extractGeminiFunctionCalls(data);
@@ -717,7 +740,7 @@ async function runGeminiChatWithTools({ apiKey, model, systemPrompt, messages, t
       systemInstruction: { parts: [{ text: systemPrompt }] },
       contents,
       generationConfig: { temperature: 0.3 },
-    });
+    }, timeoutMs);
     reply = extractGeminiText(finalData);
   }
 
@@ -732,22 +755,27 @@ async function chatWithTools(ctx, { systemPrompt, messages, tools = [], onToolCa
     getCatalogSafe('OPENAI', keys.openaiKey, false),
   ]);
   const plan = buildExecutionPlan(keys, { geminiCat, openaiCat }, tier, provider);
+  const timeoutMs = tier === 'deep' ? 25000 : 15000;
 
-  let lastError = null;
-  for (const step of plan) {
-    for (const model of step.models.slice(0, 3)) {
+  const primaryErrors = [];
+  const fallbackErrors = [];
+  for (let sIdx = 0; sIdx < plan.length; sIdx += 1) {
+    const step = plan[sIdx];
+    const bucket = sIdx === 0 ? primaryErrors : fallbackErrors;
+    for (const model of step.models.slice(0, 5)) {
       try {
         if (step.provider === 'GEMINI') {
-          return await runGeminiChatWithTools({ apiKey: step.apiKey, model, systemPrompt, messages, tools, onToolCall, maxRounds });
+          return await runGeminiChatWithTools({ apiKey: step.apiKey, model, systemPrompt, messages, tools, onToolCall, maxRounds, timeoutMs });
         }
         return await runOpenAIChatWithTools({ apiKey: step.apiKey, model, systemPrompt, messages, tools, onToolCall, maxRounds });
       } catch (e) {
-        lastError = e;
+        bucket.push(e.message);
         console.warn(`[llmProvider chatWithTools fallback] ${step.provider}/${model}:`, e.message);
       }
     }
   }
-  throw new HttpError(502, `Falha ao consultar IA: ${lastError?.message || 'erro desconhecido'}`);
+  const errMsg = primaryErrors[0] || fallbackErrors[0] || 'erro desconhecido';
+  throw new HttpError(502, `Falha ao consultar IA: ${errMsg}`);
 }
 
 async function transcribeAudio(ctx, { buffer, filename = 'reuniao.webm', mimeType = 'audio/webm', provider } = {}) {
@@ -759,40 +787,50 @@ async function transcribeAudio(ctx, { buffer, filename = 'reuniao.webm', mimeTyp
   ]);
   const plan = buildExecutionPlan(keys, { geminiCat, openaiCat }, 'fast', provider);
 
-  let lastError = null;
-  for (const step of plan) {
-    try {
-      if (step.provider === 'GEMINI') {
-        const model = step.models[0] || 'gemini-2.5-flash';
-        const data = await callGeminiRest(step.apiKey, model, {
-          contents: [
-            {
-              role: 'user',
-              parts: [
-                { text: 'Transcreva fielmente todo o áudio a seguir em português do Brasil. Retorne apenas a transcrição, sem comentários adicionais.' },
-                { inlineData: { mimeType: mimeType || 'audio/webm', data: buffer.toString('base64') } },
-              ],
-            },
-          ],
-          generationConfig: { temperature: 0.1 },
-        });
-        const text = extractGeminiText(data);
-        if (text) return { text, provider: 'GEMINI', model };
-        throw new Error(`Transcrição vazia do modelo ${model}`);
-      } else {
+  const primaryErrors = [];
+  const fallbackErrors = [];
+  for (let sIdx = 0; sIdx < plan.length; sIdx += 1) {
+    const step = plan[sIdx];
+    const bucket = sIdx === 0 ? primaryErrors : fallbackErrors;
+    if (step.provider === 'GEMINI') {
+      for (const model of step.models.slice(0, 5)) {
+        try {
+          const data = await callGeminiRest(step.apiKey, model, {
+            contents: [
+              {
+                role: 'user',
+                parts: [
+                  { text: 'Transcreva fielmente todo o áudio a seguir em português do Brasil. Retorne apenas a transcrição, sem comentários adicionais.' },
+                  { inlineData: { mimeType: mimeType || 'audio/webm', data: buffer.toString('base64') } },
+                ],
+              },
+            ],
+            generationConfig: { temperature: 0.1 },
+          }, 25000);
+          const text = extractGeminiText(data);
+          if (text) return { text, provider: 'GEMINI', model };
+          throw new Error(`Transcrição vazia do modelo ${model}`);
+        } catch (e) {
+          bucket.push(e.message);
+          console.warn(`[llmProvider transcribeAudio fallback] GEMINI/${model}:`, e.message);
+        }
+      }
+    } else {
+      try {
         const openai = new OpenAI({ apiKey: step.apiKey });
         const ext = (String(filename).split('.').pop() || 'webm').toLowerCase();
         const safeName = ['mp3', 'mp4', 'mpeg', 'mpga', 'm4a', 'wav', 'webm', 'ogg', 'flac'].includes(ext) ? filename : 'reuniao.webm';
         const file = await toFile(buffer, safeName, { type: mimeType || 'audio/webm' });
         const res = await openai.audio.transcriptions.create({ file, model: 'whisper-1', language: 'pt' });
         return { text: String(res?.text || '').trim(), provider: 'OPENAI', model: 'whisper-1' };
+      } catch (e) {
+        bucket.push(e.message);
+        console.warn(`[llmProvider transcribeAudio fallback] OPENAI:`, e.message);
       }
-    } catch (e) {
-      lastError = e;
-      console.warn(`[llmProvider transcribeAudio fallback] ${step.provider}:`, e.message);
     }
   }
-  throw new HttpError(502, `Falha ao transcrever áudio: ${lastError?.message || 'erro desconhecido'}`);
+  const errMsg = primaryErrors[0] || fallbackErrors[0] || 'erro desconhecido';
+  throw new HttpError(502, `Falha ao transcrever áudio: ${errMsg}`);
 }
 
 module.exports = {
