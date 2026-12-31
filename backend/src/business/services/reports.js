@@ -428,13 +428,53 @@ async function agencyMargin(ctx, { from, to } = {}) {
 
 // ─────────────────────── Saldos e fluxo de caixa ───────────────────────
 const startOfDay = (d) => { const x = toDate(d); return new Date(Date.UTC(x.getUTCFullYear(), x.getUTCMonth(), x.getUTCDate())); };
+const asaasBalCache = new Map(); // companyId -> { saldo, expiresAt }
+
+async function getAsaasLiveBalanceCached(companyId, company) {
+  if (!company?.asaas_api_key) return null;
+  const cached = asaasBalCache.get(companyId);
+  if (cached && Date.now() < cached.expiresAt) return cached.saldo;
+  try {
+    const { AsaasClient } = require('./asaas');
+    const bal = await new AsaasClient(company).getBalance();
+    const raw = typeof bal?.balance === 'number'
+      ? bal.balance
+      : (bal?.totalBalance != null ? Number(bal.totalBalance) : (bal?.balance != null ? Number(bal.balance) : null));
+    if (raw === null || !Number.isFinite(raw)) return null;
+    const saldo = round2(raw);
+    asaasBalCache.set(companyId, { saldo, expiresAt: Date.now() + 30_000 });
+    return saldo;
+  } catch (e) {
+    console.warn('[biz bankBalances] Falha ao consultar saldo Asaas ao vivo:', e.message);
+    return null;
+  }
+}
+
 async function bankBalances(ctx) {
-  const accounts = await prisma.bizBankAccount.findMany({ where: { company_id: ctx.companyId, ativo: true }, orderBy: { nome: 'asc' } });
-  const paid = await prisma.bizTransaction.findMany({
-    where: { company_id: ctx.companyId, valor_pago: { gt: 0 }, bank_account_id: { not: null }, status: { not: 'CANCELADO' } },
-    select: { tipo: true, valor_pago: true, taxa: true, bank_account_id: true, data_pagamento: true },
-  });
+  const [accounts, paid, company] = await Promise.all([
+    prisma.bizBankAccount.findMany({ where: { company_id: ctx.companyId, ativo: true }, orderBy: { nome: 'asc' } }),
+    prisma.bizTransaction.findMany({
+      where: { company_id: ctx.companyId, valor_pago: { gt: 0 }, bank_account_id: { not: null }, status: { not: 'CANCELADO' } },
+      select: { tipo: true, valor_pago: true, taxa: true, bank_account_id: true, data_pagamento: true },
+    }),
+    prisma.bizCompany.findUnique({
+      where: { id: ctx.companyId },
+      select: { asaas_api_key: true, asaas_ambiente: true, asaas_conta_financeira_id: true },
+    }),
+  ]);
+
+  const hasAsaasAcc = accounts.some((a) => a.id === company?.asaas_conta_financeira_id || a.tipo === 'ASAAS');
+  const asaasLiveSaldo = hasAsaasAcc && company?.asaas_api_key
+    ? await getAsaasLiveBalanceCached(ctx.companyId, company)
+    : null;
+
+  let asaasApplied = false;
   const out = accounts.map((a) => {
+    const isAsaasAcc = !asaasApplied && (a.id === company?.asaas_conta_financeira_id || a.tipo === 'ASAAS');
+    if (isAsaasAcc && asaasLiveSaldo !== null) {
+      asaasApplied = true;
+      return { id: a.id, nome: a.nome, tipo: a.tipo, saldo: asaasLiveSaldo, fonte: 'ASAAS_LIVE' };
+    }
     const corte = startOfDay(a.data_saldo_inicial);
     const movs = paid.filter((p) => p.bank_account_id === a.id && (!p.data_pagamento || p.data_pagamento >= corte));
     const saldo = round2(num(a.saldo_inicial) + sum(movs, (m) => (m.tipo === 'RECEITA' ? num(m.valor_pago) - num(m.taxa) : -num(m.valor_pago))));
