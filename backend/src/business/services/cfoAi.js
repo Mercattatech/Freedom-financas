@@ -3,7 +3,7 @@ const prisma = require('../db');
 const reports = require('./reports');
 const cashGoals = require('./cashGoals');
 const transactions = require('./transactions');
-const proposalAi = require('./proposalAi');
+const llmProvider = require('./llmProvider');
 const { audit } = require('../lib/audit');
 const { num, round2, sum, pct, serialize } = require('../lib/money');
 const { today, addMonths, addDays, ym, ymd } = require('../lib/dates');
@@ -106,7 +106,7 @@ async function buildFinancialSnapshot(ctx) {
     ranking,
     goals,
     tx90,
-    openaiStatus,
+    aiStatus,
   ] = await Promise.all([
     prisma.bizCompany.findUnique({
       where: { id: ctx.companyId },
@@ -140,7 +140,7 @@ async function buildFinancialSnapshot(ctx) {
         account: { select: { id: true, codigo: true, nome: true, grupo_dre: true } },
       },
     }).catch(() => []),
-    proposalAi.getOpenAIStatus(ctx).catch(() => ({ configurado: false })),
+    llmProvider.getAiStatus(ctx).catch(() => ({ configurado: false, provider_ativo: null, provider_preferido: 'AUTO', providers_disponiveis: [], modelos_ativos: {} })),
   ]);
 
   const txList = Array.isArray(tx90) ? tx90 : [];
@@ -256,7 +256,14 @@ async function buildFinancialSnapshot(ctx) {
       meta_margem_contrato: num(company?.meta_margem_contrato),
     },
     referencia: refAtual,
-    openai_configurado: Boolean(openaiStatus?.configurado),
+    openai_configurado: Boolean(aiStatus?.configurado),
+    ai_configurado: Boolean(aiStatus?.configurado),
+    ai_status: {
+      provider_ativo: aiStatus?.provider_ativo || null,
+      provider_preferido: aiStatus?.provider_preferido || 'AUTO',
+      providers_disponiveis: aiStatus?.providers_disponiveis || [],
+      modelos_ativos: aiStatus?.modelos_ativos || {},
+    },
     score,
     nivel,
     pilares,
@@ -531,7 +538,7 @@ function buildCompactContext(snap) {
   };
 }
 
-async function chat(ctx, { messages, mode = 'fast' } = {}) {
+async function chat(ctx, { messages, mode = 'fast', provider } = {}) {
   if (!Array.isArray(messages) || messages.length === 0) {
     throw badRequest('Envie ao menos uma mensagem.');
   }
@@ -544,7 +551,6 @@ async function chat(ctx, { messages, mode = 'fast' } = {}) {
     throw badRequest('Envie uma pergunta válida.');
   }
 
-  const openai = await proposalAi.getOpenAIClient(ctx.companyId);
   const snap = await buildFinancialSnapshot(ctx);
   const compactCtx = buildCompactContext(snap);
 
@@ -562,82 +568,19 @@ Regras obrigatórias de atuação:
 Data de referência: ${ymd(today())}
 ${JSON.stringify(compactCtx)}`;
 
-  const requestedModel = mode === 'deep' ? 'gpt-4o' : 'gpt-4o-mini';
-  let activeModel = requestedModel;
-  const apiMessages = [{ role: 'system', content: systemPrompt }, ...cleanMessages];
-  const toolsUsed = [];
-
-  async function callCompletion() {
-    try {
-      return await openai.chat.completions.create({
-        model: activeModel,
-        messages: apiMessages,
-        tools: CFO_TOOLS,
-        tool_choice: 'auto',
-        temperature: 0.3,
-      });
-    } catch (e) {
-      if (activeModel === 'gpt-4o' && /model|access|permission|not found/i.test(String(e?.message || ''))) {
-        activeModel = 'gpt-4o-mini';
-        return openai.chat.completions.create({
-          model: activeModel,
-          messages: apiMessages,
-          tools: CFO_TOOLS,
-          tool_choice: 'auto',
-          temperature: 0.3,
-        });
-      }
-      throw e;
-    }
-  }
-
-  let reply = '';
-  for (let round = 0; round < 3; round += 1) {
-    const completion = await callCompletion();
-    const msg = completion.choices?.[0]?.message;
-    if (!msg) break;
-
-    if (msg.tool_calls && msg.tool_calls.length > 0) {
-      apiMessages.push(msg);
-      for (const tc of msg.tool_calls) {
-        const fnName = tc.function?.name;
-        let parsedArgs = {};
-        try {
-          parsedArgs = tc.function?.arguments ? JSON.parse(tc.function.arguments) : {};
-        } catch {
-          parsedArgs = {};
-        }
-        let result;
-        try {
-          result = serialize(await runTool(ctx, fnName, parsedArgs));
-        } catch (err) {
-          result = { erro: err.message || 'Falha ao consultar ferramenta' };
-        }
-        if (!toolsUsed.includes(fnName)) toolsUsed.push(fnName);
-        apiMessages.push({
-          role: 'tool',
-          tool_call_id: tc.id,
-          content: JSON.stringify(result).slice(0, 14000),
-        });
-      }
-      continue;
-    }
-
-    reply = String(msg.content || '').trim();
-    break;
-  }
-
-  if (!reply) {
-    const final = await openai.chat.completions.create({
-      model: activeModel,
-      messages: apiMessages,
-      temperature: 0.3,
-    });
-    reply = String(final.choices?.[0]?.message?.content || '').trim();
-  }
+  const { reply, tools_used: toolsUsed, provider: usedProvider, model: activeModel } = await llmProvider.chatWithTools(ctx, {
+    systemPrompt,
+    messages: cleanMessages,
+    tools: CFO_TOOLS,
+    onToolCall: async (fnName, parsedArgs) => serialize(await runTool(ctx, fnName, parsedArgs)),
+    mode,
+    provider,
+    maxRounds: 3,
+  });
 
   const lastUserMsg = cleanMessages[cleanMessages.length - 1]?.content || '';
-  await audit(ctx, 'ai_cfo_chat', 'cfo_ia', ctx.companyId, `Consulta ao Consultor CFO IA (${activeModel}): "${lastUserMsg.slice(0, 80)}"`, {
+  await audit(ctx, 'ai_cfo_chat', 'cfo_ia', ctx.companyId, `Consulta ao Consultor CFO IA (${usedProvider}/${activeModel}): "${lastUserMsg.slice(0, 80)}"`, {
+    provider: usedProvider,
     model: activeModel,
     tools_used: toolsUsed,
   }).catch(() => {});
@@ -645,6 +588,7 @@ ${JSON.stringify(compactCtx)}`;
   return {
     reply,
     tools_used: toolsUsed,
+    provider: usedProvider,
     model: activeModel,
     generated_at: new Date().toISOString(),
   };

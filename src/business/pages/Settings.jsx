@@ -404,65 +404,269 @@ function NfseTab() {
   );
 }
 
-function OpenAIKeyPanel() {
-  const st = useBizQuery('/company/openai/status');
-  const [apiKey, setApiKey] = useState('');
-  const save = useBizMutation((body) => biz('/company/openai', { method: 'PUT', body }), {
-    onSuccess: (r) => {
-      setApiKey('');
-      if (r.conexao?.ok) {
-        toast.success(r.configurado_empresa ? 'Chave OpenAI da empresa conectada e validada!' : 'Chave OpenAI da empresa removida.');
+function AiProvidersPanel() {
+  const st = useBizQuery('/company/ai/status');
+  const [geminiKey, setGeminiKey] = useState('');
+  const [openaiKey, setOpenaiKey] = useState('');
+  const [prefs, setPrefs] = useState(null);
+
+  const s = st.data || {};
+  const providerPref = prefs?.ai_provider ?? s.provider_preferido ?? 'AUTO';
+  const fastPref = prefs?.ai_model_fast ?? s.model_fast_pref ?? '';
+  const deepPref = prefs?.ai_model_deep ?? s.model_deep_pref ?? '';
+
+  const save = useBizMutation((body) => biz('/company/ai', { method: 'PUT', body }), {
+    onSuccess: (r, vars) => {
+      if (Object.prototype.hasOwnProperty.call(vars, 'gemini_api_key')) setGeminiKey('');
+      if (Object.prototype.hasOwnProperty.call(vars, 'openai_api_key')) setOpenaiKey('');
+      if (r.conexao?.gemini) {
+        if (r.conexao.gemini.removida) toast.success('Chave Google Gemini removida.');
+        else if (r.conexao.gemini.ok) toast.success('Chave Google Gemini conectada e modelos atualizados!');
+        else toast.error(r.conexao.gemini.erro || 'Chave Gemini salva, mas a validação falhou.');
+      } else if (r.conexao?.openai) {
+        if (r.conexao.openai.removida) toast.success('Chave OpenAI removida.');
+        else if (r.conexao.openai.ok) toast.success('Chave OpenAI conectada e modelos atualizados!');
+        else toast.error(r.conexao.openai.erro || 'Chave OpenAI salva, mas a validação falhou.');
       } else {
-        toast.error(r.conexao?.erro || 'Chave salva, mas a validação na OpenAI falhou.');
+        toast.success('Preferências de IA salvas!');
       }
+      setPrefs(null);
       st.refetch();
     },
   });
-  const s = st.data || {};
+
+  const refreshModels = useBizMutation(() => biz('/company/ai/refresh-models', { method: 'POST' }), {
+    onSuccess: () => {
+      toast.success('Catálogo de modelos sincronizado ao vivo com os provedores!');
+      st.refetch();
+    },
+  });
+
+  const activeProviderForSelect = providerPref === 'OPENAI'
+    ? 'OPENAI'
+    : providerPref === 'GEMINI'
+      ? 'GEMINI'
+      : (s.provider_ativo || (s.gemini?.configurado ? 'GEMINI' : 'OPENAI'));
+  const activeCatalog = activeProviderForSelect === 'GEMINI' ? s.gemini : s.openai;
+  const liveModels = activeCatalog?.modelos || [];
+  const recFast = activeCatalog?.recomendado?.fast;
+  const recDeep = activeCatalog?.recomendado?.deep;
+  const lastSync = s.gemini?.atualizado_em || s.openai?.atualizado_em;
+
   return (
-    <Panel title="Chave da OpenAI (IA de Propostas e Transcrição de Reuniões)">
-      <div className="space-y-4">
-        <div className="flex flex-wrap items-center gap-2 text-sm">
-          {st.isLoading ? (
-            <span className="text-[var(--muted)]">Verificando configuração…</span>
-          ) : s.configurado_empresa ? (
-            <>
-              <CheckCircle2 className="w-5 h-5 text-[var(--in)] shrink-0" />
-              <span>Chave própria da empresa configurada (<code className="text-xs font-mono bg-[var(--paper)] px-1.5 py-0.5 rounded">{s.chave_mascarada}</code>).</span>
-            </>
-          ) : s.configurado_global ? (
-            <>
-              <CheckCircle2 className="w-5 h-5 text-sky-600 shrink-0" />
-              <span>Usando a chave padrão da plataforma. Você pode cadastrar a chave própria desta empresa abaixo se preferir.</span>
-            </>
-          ) : (
-            <>
-              <AlertTriangle className="w-5 h-5 text-amber-500 shrink-0" />
-              <span>Nenhuma chave OpenAI configurada. Cadastre abaixo para habilitar a IA de Propostas (áudio, reunião ao vivo e texto).</span>
-            </>
-          )}
+    <Panel
+      title="Provedores de IA & Modelos Sempre Atualizados (Google Gemini & OpenAI)"
+      action={
+        <Button
+          size="sm"
+          variant="secondary"
+          icon={RefreshCw}
+          loading={refreshModels.isPending}
+          onClick={() => refreshModels.mutate()}
+        >
+          Sincronizar modelos agora
+        </Button>
+      }
+    >
+      <div className="space-y-5">
+        <div className="grid lg:grid-cols-2 gap-4">
+          {/* Card Google Gemini */}
+          <div className="rounded-xl border border-[var(--line)] bg-[var(--paper)] p-4 space-y-3">
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <h3 className="text-sm font-bold text-[var(--ink)] flex items-center gap-1.5">
+                  <Sparkles className="w-4 h-4 text-indigo-500" /> Google Gemini
+                </h3>
+                <p className="text-[11px] text-[var(--muted)]">Chave gerada em aistudio.google.com/apikey</p>
+              </div>
+              {s.gemini?.configurado_empresa ? (
+                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-300">
+                  Empresa
+                </span>
+              ) : s.gemini?.configurado_global ? (
+                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-sky-500/15 text-sky-700 dark:text-sky-300">
+                  Padrão
+                </span>
+              ) : (
+                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[var(--line-2)] text-[var(--muted)]">
+                  Não configurada
+                </span>
+              )}
+            </div>
+
+            <div className="text-xs flex items-center gap-1.5 text-[var(--ink-2)]">
+              {s.gemini?.configurado ? (
+                <>
+                  <CheckCircle2 className="w-4 h-4 text-[var(--in)] shrink-0" />
+                  <span>
+                    {s.gemini.configurado_empresa ? <>Chave própria (<code className="font-mono text-[11px]">{s.gemini.chave_mascarada}</code>)</> : 'Usando chave padrão da plataforma'}
+                    {' · '}{s.gemini.modelos?.length || 0} modelos ao vivo
+                  </span>
+                </>
+              ) : (
+                <>
+                  <AlertTriangle className="w-4 h-4 text-amber-500 shrink-0" />
+                  <span>Cole sua chave <code className="font-mono text-[11px]">AIza...</code> para usar o Gemini.</span>
+                </>
+              )}
+            </div>
+
+            <div className="flex flex-col sm:flex-row gap-2 items-stretch sm:items-end">
+              <div className="flex-1">
+                <Input
+                  type="password"
+                  value={geminiKey}
+                  onChange={(e) => setGeminiKey(e.target.value)}
+                  placeholder={s.gemini?.configurado_empresa ? 'Nova chave AIza... para substituir' : 'AIza...'}
+                  autoComplete="off"
+                />
+              </div>
+              <div className="flex gap-1.5 shrink-0">
+                <Button size="sm" loading={save.isPending} disabled={!geminiKey.trim()} onClick={() => save.mutate({ gemini_api_key: geminiKey.trim() })}>
+                  Salvar e testar
+                </Button>
+                {s.gemini?.configurado_empresa && (
+                  <Button size="sm" variant="danger" disabled={save.isPending} onClick={() => window.confirm('Remover a chave Google Gemini desta empresa?') && save.mutate({ gemini_api_key: null })}>
+                    Remover
+                  </Button>
+                )}
+              </div>
+            </div>
+          </div>
+
+          {/* Card OpenAI */}
+          <div className="rounded-xl border border-[var(--line)] bg-[var(--paper)] p-4 space-y-3">
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <h3 className="text-sm font-bold text-[var(--ink)] flex items-center gap-1.5">
+                  <Bot className="w-4 h-4 text-emerald-500" /> OpenAI (ChatGPT)
+                </h3>
+                <p className="text-[11px] text-[var(--muted)]">Chave gerada em platform.openai.com/api-keys</p>
+              </div>
+              {s.openai?.configurado_empresa ? (
+                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-300">
+                  Empresa
+                </span>
+              ) : s.openai?.configurado_global ? (
+                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-sky-500/15 text-sky-700 dark:text-sky-300">
+                  Padrão
+                </span>
+              ) : (
+                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[var(--line-2)] text-[var(--muted)]">
+                  Não configurada
+                </span>
+              )}
+            </div>
+
+            <div className="text-xs flex items-center gap-1.5 text-[var(--ink-2)]">
+              {s.openai?.configurado ? (
+                <>
+                  <CheckCircle2 className="w-4 h-4 text-[var(--in)] shrink-0" />
+                  <span>
+                    {s.openai.configurado_empresa ? <>Chave própria (<code className="font-mono text-[11px]">{s.openai.chave_mascarada}</code>)</> : 'Usando chave padrão da plataforma'}
+                    {' · '}{s.openai.modelos?.length || 0} modelos ao vivo
+                  </span>
+                </>
+              ) : (
+                <>
+                  <AlertTriangle className="w-4 h-4 text-amber-500 shrink-0" />
+                  <span>Cole sua chave <code className="font-mono text-[11px]">sk-...</code> para usar a OpenAI.</span>
+                </>
+              )}
+            </div>
+
+            <div className="flex flex-col sm:flex-row gap-2 items-stretch sm:items-end">
+              <div className="flex-1">
+                <Input
+                  type="password"
+                  value={openaiKey}
+                  onChange={(e) => setOpenaiKey(e.target.value)}
+                  placeholder={s.openai?.configurado_empresa ? 'Nova chave sk-... para substituir' : 'sk-...'}
+                  autoComplete="off"
+                />
+              </div>
+              <div className="flex gap-1.5 shrink-0">
+                <Button size="sm" loading={save.isPending} disabled={!openaiKey.trim()} onClick={() => save.mutate({ openai_api_key: openaiKey.trim() })}>
+                  Salvar e testar
+                </Button>
+                {s.openai?.configurado_empresa && (
+                  <Button size="sm" variant="danger" disabled={save.isPending} onClick={() => window.confirm('Remover a chave OpenAI desta empresa?') && save.mutate({ openai_api_key: null })}>
+                    Remover
+                  </Button>
+                )}
+              </div>
+            </div>
+          </div>
         </div>
-        <div className="flex flex-col sm:flex-row gap-3 items-stretch sm:items-end">
-          <div className="flex-1">
-            <Field label="OpenAI API Key da empresa" hint="Gerada em platform.openai.com/api-keys. Guardamos criptografada (AES-256).">
-              <Input
-                type="password"
-                value={apiKey}
-                onChange={(e) => setApiKey(e.target.value)}
-                placeholder={s.configurado_empresa ? 'Cole uma nova chave sk-... para substituir' : 'sk-...'}
-                autoComplete="off"
-              />
+
+        {/* Provedor padrão e modelos dinâmicos */}
+        <div className="rounded-xl border border-[var(--line)] bg-[var(--paper)] p-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="text-sm font-bold text-[var(--ink)]">Provedor padrão &amp; modelos sempre atualizados</h3>
+              <p className="text-[11px] text-[var(--muted)]">
+                O sistema consulta automaticamente as APIs oficiais do Google Gemini e OpenAI a cada 6 horas e seleciona sempre as versões mais recentes.
+                {lastSync ? ` Última sincronização: ${new Date(lastSync).toLocaleString('pt-BR')}.` : ''}
+              </p>
+            </div>
+            <span className="text-[11px] font-semibold px-2.5 py-1 rounded-full bg-indigo-500/10 text-indigo-700 dark:text-indigo-300">
+              Ativo: {s.provider_ativo || 'Nenhum'} {s.modelos_ativos?.fast ? `· ${s.modelos_ativos.fast}` : ''}
+            </span>
+          </div>
+
+          <div className="grid md:grid-cols-3 gap-3">
+            <Field label="Provedor padrão">
+              <Select
+                value={providerPref}
+                onChange={(e) => setPrefs({ ai_provider: e.target.value, ai_model_fast: '', ai_model_deep: '' })}
+              >
+                <option value="AUTO">Automático (prioriza Gemini + fallback)</option>
+                <option value="GEMINI">Google Gemini</option>
+                <option value="OPENAI">OpenAI (ChatGPT)</option>
+              </Select>
+            </Field>
+
+            <Field label="Modelo Rápido (dia a dia / propostas)">
+              <Select
+                value={fastPref}
+                onChange={(e) => setPrefs({ ai_provider: providerPref, ai_model_fast: e.target.value, ai_model_deep: deepPref })}
+              >
+                <option value="">Automático — mais recente{recFast ? ` (${recFast})` : ''}</option>
+                {liveModels.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.label}{m.preview ? ' (preview)' : ''}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+
+            <Field label="Modelo Profundo (Consultor CFO IA)">
+              <Select
+                value={deepPref}
+                onChange={(e) => setPrefs({ ai_provider: providerPref, ai_model_fast: fastPref, ai_model_deep: e.target.value })}
+              >
+                <option value="">Automático — mais recente{recDeep ? ` (${recDeep})` : ''}</option>
+                {liveModels.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.label}{m.preview ? ' (preview)' : ''}
+                  </option>
+                ))}
+              </Select>
             </Field>
           </div>
-          <div className="flex gap-2 shrink-0">
-            <Button loading={save.isPending} disabled={!apiKey.trim()} onClick={() => save.mutate({ api_key: apiKey.trim() })}>
-              Salvar e testar
+
+          <div className="flex items-center justify-between pt-1">
+            <span className="text-[11px] text-[var(--muted)]">
+              Chaves armazenadas criptografadas (AES-256). Se um provedor falhar, o sistema tenta automaticamente o outro caso ambos estejam configurados.
+            </span>
+            <Button
+              size="sm"
+              loading={save.isPending}
+              disabled={!prefs}
+              onClick={() => save.mutate(prefs)}
+            >
+              Salvar preferências
             </Button>
-            {s.configurado_empresa && (
-              <Button variant="danger" disabled={save.isPending} onClick={() => window.confirm('Remover a chave OpenAI desta empresa?') && save.mutate({ api_key: null })}>
-                Remover
-              </Button>
-            )}
           </div>
         </div>
       </div>
@@ -499,7 +703,7 @@ function McpTab() {
 
   return (
     <div className="space-y-6">
-      <OpenAIKeyPanel />
+      <AiProvidersPanel />
 
       {/* Banner de Destaque e Monetização do Módulo de IA */}
       <div className="rounded-2xl border border-indigo-200 dark:border-indigo-900/60 bg-gradient-to-r from-indigo-950 via-slate-900 to-indigo-950 text-white p-6 shadow-md relative overflow-hidden">

@@ -15,6 +15,7 @@ const contracts = require('../services/contracts');
 const proposals = require('../services/proposals');
 const proposalAi = require('../services/proposalAi');
 const cfoAi = require('../services/cfoAi');
+const llmProvider = require('../services/llmProvider');
 const uploadMem = multer({ storage: multer.memoryStorage(), limits: { fileSize: 20 * 1024 * 1024 } });
 const team = require('../services/team');
 const cashGoals = require('../services/cashGoals');
@@ -43,6 +44,10 @@ async function ensureDbColumns() {
       `ALTER TABLE "biz_company" ADD COLUMN IF NOT EXISTS "nfse_reter_iss" BOOLEAN NOT NULL DEFAULT false`,
       `ALTER TABLE "biz_company" ADD COLUMN IF NOT EXISTS "nfse_aliquota_iss" DECIMAL(6,3)`,
       `ALTER TABLE "biz_company" ADD COLUMN IF NOT EXISTS "openai_api_key" TEXT`,
+      `ALTER TABLE "biz_company" ADD COLUMN IF NOT EXISTS "gemini_api_key" TEXT`,
+      `ALTER TABLE "biz_company" ADD COLUMN IF NOT EXISTS "ai_provider" TEXT`,
+      `ALTER TABLE "biz_company" ADD COLUMN IF NOT EXISTS "ai_model_fast" TEXT`,
+      `ALTER TABLE "biz_company" ADD COLUMN IF NOT EXISTS "ai_model_deep" TEXT`,
       `ALTER TABLE "biz_transaction" ADD COLUMN IF NOT EXISTS "asaas_invoice_id" TEXT`,
       `ALTER TABLE "biz_transaction" ADD COLUMN IF NOT EXISTS "nfse_numero" TEXT`,
       `ALTER TABLE "biz_transaction" ADD COLUMN IF NOT EXISTS "nfse_status" TEXT`,
@@ -330,12 +335,23 @@ function createBizRouter() {
   r.get('/reports/aging', rep, ah(async (req, res) => res.json(await reports.aging(req.ctx, req.query))));
   r.get('/reports/balances', rep, ah(async (req, res) => res.json(await reports.bankBalances(req.ctx))));
 
-  // Chave OpenAI própria da empresa (usada na IA de Propostas, transcrição de reuniões, etc.)
+  // Provedores de IA da empresa (Google Gemini & OpenAI) com catálogo de modelos sempre atualizado
+  r.get('/company/ai/status', requirePerm('config:write'), ah(async (req, res) => {
+    res.json(await llmProvider.getAiStatus(req.ctx, { refresh: req.query.refresh === '1' }));
+  }));
+  r.put('/company/ai', requirePerm('config:write'), ah(async (req, res) => {
+    res.json(await llmProvider.updateCompanyAiConfig(req.ctx, req.body || {}));
+  }));
+  r.post('/company/ai/refresh-models', requirePerm('config:write'), ah(async (req, res) => {
+    res.json(await llmProvider.getAiStatus(req.ctx, { refresh: true }));
+  }));
+
+  // Chave OpenAI própria da empresa (mantida por compatibilidade)
   r.get('/company/openai/status', requirePerm('config:write'), ah(async (req, res) => {
-    res.json(await proposalAi.getOpenAIStatus(req.ctx));
+    res.json(await llmProvider.getOpenAIStatus(req.ctx));
   }));
   r.put('/company/openai', requirePerm('config:write'), ah(async (req, res) => {
-    res.json(await proposalAi.setCompanyOpenAIKey(req.ctx, req.body?.api_key));
+    res.json(await llmProvider.setCompanyOpenAIKey(req.ctx, req.body?.api_key));
   }));
 
   // Chaves de API (MCP) e auditoria

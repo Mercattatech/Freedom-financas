@@ -223,7 +223,7 @@ export default function CfoAdvisor() {
           </div>
 
           {/* Chat interativo do Consultor CFO IA */}
-          <CfoChatPanel variant="full" openaiConfigurado={d.openai_configurado} />
+          <CfoChatPanel variant="full" openaiConfigurado={d.ai_configurado ?? d.openai_configurado} aiStatus={d.ai_status} />
         </>
       ) : null}
     </div>

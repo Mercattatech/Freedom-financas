@@ -34,13 +34,19 @@ function MarkdownMessage({ content }) {
   );
 }
 
-export default function CfoChatPanel({ variant = 'full', openaiConfigurado = true, onOpenFull, onClose }) {
+export default function CfoChatPanel({ variant = 'full', openaiConfigurado = true, aiStatus = null, onOpenFull, onClose }) {
   const [messages, setMessages] = useState([]);
   const [input, setInput] = useState('');
   const [mode, setMode] = useState('fast');
+  const [providerPref, setProviderPref] = useState('AUTO');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const endRef = useRef(null);
+
+  const providersDisponiveis = aiStatus?.providers_disponiveis || [];
+  const hasBothProviders = providersDisponiveis.length > 1;
+  const activeProviderLabel = aiStatus?.provider_ativo === 'GEMINI' ? 'Gemini' : aiStatus?.provider_ativo === 'OPENAI' ? 'OpenAI' : null;
+  const activeModelName = mode === 'deep' ? aiStatus?.modelos_ativos?.deep : aiStatus?.modelos_ativos?.fast;
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -59,6 +65,7 @@ export default function CfoChatPanel({ variant = 'full', openaiConfigurado = tru
         method: 'POST',
         body: {
           mode,
+          provider: hasBothProviders && providerPref !== 'AUTO' ? providerPref : undefined,
           messages: nextHistory.map((m) => ({ role: m.role, content: m.content })),
         },
       });
@@ -68,6 +75,7 @@ export default function CfoChatPanel({ variant = 'full', openaiConfigurado = tru
           role: 'assistant',
           content: res.reply || 'Não foi possível gerar uma resposta agora.',
           tools_used: res.tools_used || [],
+          provider: res.provider,
           model: res.model,
         },
       ]);
@@ -101,12 +109,37 @@ export default function CfoChatPanel({ variant = 'full', openaiConfigurado = tru
             <Sparkles className="w-4 h-4" />
           </div>
           <div>
-            <p className="text-sm font-bold text-[var(--ink)] leading-tight">Consultor CFO IA</p>
+            <p className="text-sm font-bold text-[var(--ink)] leading-tight flex items-center gap-1.5">
+              Consultor CFO IA
+              {activeProviderLabel && (
+                <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-indigo-500/10 text-indigo-700 dark:text-indigo-300">
+                  {activeProviderLabel}{activeModelName ? ` · ${activeModelName}` : ''}
+                </span>
+              )}
+            </p>
             <p className="text-[11px] text-[var(--muted)]">Especialista em finanças empresariais · lê seus dados reais</p>
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 flex-wrap">
+          {hasBothProviders && (
+            <div className="inline-flex rounded-lg border border-[var(--line)] bg-[var(--surface)] p-0.5 text-[11px] font-semibold">
+              {[['AUTO', 'Auto'], ['GEMINI', 'Gemini'], ['OPENAI', 'OpenAI']].map(([k, label]) => (
+                <button
+                  key={k}
+                  type="button"
+                  onClick={() => setProviderPref(k)}
+                  className={cx(
+                    'px-2 py-1 rounded-md transition',
+                    providerPref === k ? 'bg-[var(--ink)] text-[var(--surface)] shadow-sm' : 'text-[var(--ink-2)] hover:bg-[var(--line-2)]',
+                  )}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          )}
+
           <div className="inline-flex rounded-lg border border-[var(--line)] bg-[var(--surface)] p-0.5 text-[11px] font-semibold">
             <button
               type="button"
@@ -115,7 +148,7 @@ export default function CfoChatPanel({ variant = 'full', openaiConfigurado = tru
                 'inline-flex items-center gap-1 px-2 py-1 rounded-md transition',
                 mode === 'fast' ? 'bg-indigo-600 text-white shadow-sm' : 'text-[var(--ink-2)] hover:bg-[var(--line-2)]',
               )}
-              title="Respostas rápidas (gpt-4o-mini)"
+              title="Modelo rápido mais recente do provedor"
             >
               <Zap className="w-3 h-3" /> Rápido
             </button>
@@ -126,7 +159,7 @@ export default function CfoChatPanel({ variant = 'full', openaiConfigurado = tru
                 'inline-flex items-center gap-1 px-2 py-1 rounded-md transition',
                 mode === 'deep' ? 'bg-emerald-600 text-white shadow-sm' : 'text-[var(--ink-2)] hover:bg-[var(--line-2)]',
               )}
-              title="Análise profunda de CFO (gpt-4o)"
+              title="Modelo mais avançado disponível do provedor"
             >
               <Brain className="w-3 h-3" /> Profundo
             </button>
@@ -172,7 +205,7 @@ export default function CfoChatPanel({ variant = 'full', openaiConfigurado = tru
         <div className="px-4 py-2.5 bg-amber-50 dark:bg-amber-950/30 border-b border-amber-200 dark:border-amber-900/50 text-xs text-amber-900 dark:text-amber-200 flex items-center justify-between gap-2 shrink-0">
           <span className="flex items-center gap-2">
             <AlertTriangle className="w-4 h-4 shrink-0" />
-            Configure sua chave OpenAI para ativar o Consultor CFO IA.
+            Configure sua chave do Google Gemini ou OpenAI para ativar o Consultor CFO IA.
           </span>
           <Link
             to="/empresas/configuracoes?aba=ia"
@@ -234,18 +267,27 @@ export default function CfoChatPanel({ variant = 'full', openaiConfigurado = tru
                 ) : (
                   <>
                     <MarkdownMessage content={m.content} />
-                    {m.tools_used?.length > 0 && (
+                    {(m.tools_used?.length > 0 || m.model) && (
                       <div className="mt-3 pt-2 border-t border-[var(--line)] flex flex-wrap items-center gap-1.5">
-                        <Wrench className="w-3 h-3 text-[var(--muted)]" />
-                        <span className="text-[10px] text-[var(--muted)] font-medium">Dados consultados:</span>
-                        {m.tools_used.map((t) => (
-                          <span
-                            key={t}
-                            className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-indigo-500/10 text-indigo-700 dark:text-indigo-300"
-                          >
-                            {TOOL_LABELS[t] || t}
+                        {m.model && (
+                          <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-[var(--line-2)] text-[var(--ink-2)]">
+                            {m.provider === 'GEMINI' ? 'Gemini' : m.provider === 'OPENAI' ? 'OpenAI' : 'IA'} · {m.model}
                           </span>
-                        ))}
+                        )}
+                        {m.tools_used?.length > 0 && (
+                          <>
+                            <Wrench className="w-3 h-3 text-[var(--muted)] ml-1" />
+                            <span className="text-[10px] text-[var(--muted)] font-medium">Dados consultados:</span>
+                            {m.tools_used.map((t) => (
+                              <span
+                                key={t}
+                                className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-indigo-500/10 text-indigo-700 dark:text-indigo-300"
+                              >
+                                {TOOL_LABELS[t] || t}
+                              </span>
+                            ))}
+                          </>
+                        )}
                       </div>
                     )}
                   </>

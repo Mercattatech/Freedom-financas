@@ -98,7 +98,8 @@ function FloatingCfoDrawer() {
           <div className="w-full max-w-[460px] h-full bg-[var(--surface)] border-l border-[var(--line)] shadow-2xl flex flex-col">
             <CfoChatPanel
               variant="drawer"
-              openaiConfigurado={summaryQ.data ? summaryQ.data.openai_configurado : true}
+              openaiConfigurado={summaryQ.data ? (summaryQ.data.ai_configurado ?? summaryQ.data.openai_configurado) : true}
+              aiStatus={summaryQ.data?.ai_status || null}
               onOpenFull={() => setOpen(false)}
               onClose={() => setOpen(false)}
             />

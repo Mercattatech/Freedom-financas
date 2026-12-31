@@ -1,91 +1,29 @@
-// Geração de propostas comerciais formais por IA a partir de áudio gravado/enviado ou texto de reunião
-const { OpenAI, toFile } = require('openai');
+// Geração de propostas comerciais formais por IA (Gemini / OpenAI) a partir de áudio gravado/enviado ou texto de reunião
 const prisma = require('../db');
-const configService = require('../../services/configService');
-const { encrypt, decrypt, mask } = require('../lib/crypto');
+const llmProvider = require('./llmProvider');
 const { badRequest, HttpError } = require('../lib/errors');
 const { num, round2 } = require('../lib/money');
 const { audit } = require('../lib/audit');
 
-async function getCompanyRawOpenAIKey(companyId) {
-  if (!companyId) return null;
-  try {
-    const rows = await prisma.$queryRawUnsafe(`SELECT "openai_api_key" FROM "biz_company" WHERE "id" = $1 LIMIT 1`, companyId);
-    const enc = rows?.[0]?.openai_api_key;
-    return enc ? decrypt(enc) : null;
-  } catch {
-    return null;
-  }
-}
+const getOpenAIStatus = (ctx) => llmProvider.getOpenAIStatus(ctx);
+const setCompanyOpenAIKey = (ctx, apiKey) => llmProvider.setCompanyOpenAIKey(ctx, apiKey);
+const getOpenAIClient = (companyId) => llmProvider.getOpenAIClient(companyId);
 
-async function getOpenAIStatus(ctx) {
-  const companyKey = await getCompanyRawOpenAIKey(ctx.companyId);
-  const globalKey = await configService.get('OPENAI_API_KEY');
-  return {
-    configurado_empresa: !!companyKey,
-    configurado_global: !!globalKey,
-    configurado: !!(companyKey || globalKey),
-    chave_mascarada: companyKey ? mask(companyKey) : null,
-  };
-}
-
-async function setCompanyOpenAIKey(ctx, apiKey) {
-  if (apiKey === null || apiKey === '') {
-    await prisma.$executeRawUnsafe(`UPDATE "biz_company" SET "openai_api_key" = NULL WHERE "id" = $1`, ctx.companyId);
-    await audit(ctx, 'update', 'empresa', ctx.companyId, 'Chave OpenAI da empresa removida');
-    return { ...(await getOpenAIStatus(ctx)), conexao: { ok: true } };
-  }
-  const clean = String(apiKey || '').trim();
-  if (!clean.startsWith('sk-')) throw badRequest('A chave da OpenAI deve começar com "sk-".');
-
-  let conexao = { ok: false, erro: null };
-  try {
-    const testClient = new OpenAI({ apiKey: clean });
-    await testClient.models.retrieve('gpt-4o-mini');
-    conexao = { ok: true };
-  } catch (e) {
-    conexao = { ok: false, erro: e.message || 'Falha ao validar chave na OpenAI' };
-  }
-
-  await prisma.$executeRawUnsafe(`UPDATE "biz_company" SET "openai_api_key" = $1 WHERE "id" = $2`, encrypt(clean), ctx.companyId);
-  await audit(ctx, 'update', 'empresa', ctx.companyId, 'Chave OpenAI da empresa configurada');
-  return { ...(await getOpenAIStatus(ctx)), conexao };
-}
-
-async function getOpenAIClient(companyId) {
-  const companyKey = await getCompanyRawOpenAIKey(companyId);
-  const apiKey = companyKey || await configService.get('OPENAI_API_KEY');
-  if (!apiKey) {
-    throw new HttpError(400, 'Chave da OpenAI não configurada. Cadastre sua chave em Configurações › Controle por IA.');
-  }
-  return new OpenAI({ apiKey });
-}
-
-async function transcribeBuffer(openai, buffer, filename = 'reuniao.webm', mimeType = 'audio/webm') {
-  const ext = (filename.split('.').pop() || 'webm').toLowerCase();
-  const safeName = ['mp3', 'mp4', 'mpeg', 'mpga', 'm4a', 'wav', 'webm', 'ogg', 'flac'].includes(ext)
-    ? filename
-    : 'reuniao.webm';
-  const file = await toFile(buffer, safeName, { type: mimeType || 'audio/webm' });
-  const res = await openai.audio.transcriptions.create({
-    file,
-    model: 'whisper-1',
-    language: 'pt',
-  });
-  return String(res?.text || '').trim();
-}
-
-async function generateFromInput(ctx, { texto, audioFile, instrucoes_extras, client_id } = {}) {
+async function generateFromInput(ctx, { texto, audioFile, instrucoes_extras, client_id, provider } = {}) {
   const rawText = String(texto || '').trim();
   if (!rawText && !audioFile?.buffer?.length) {
     throw badRequest('Grave um áudio, envie um arquivo de áudio ou cole/envie o texto da reunião.');
   }
 
-  const openai = await getOpenAIClient(ctx.companyId);
-
   let transcricao = '';
   if (audioFile?.buffer?.length) {
-    transcricao = await transcribeBuffer(openai, audioFile.buffer, audioFile.originalname, audioFile.mimetype);
+    const tr = await llmProvider.transcribeAudio(ctx, {
+      buffer: audioFile.buffer,
+      filename: audioFile.originalname,
+      mimeType: audioFile.mimetype,
+      provider,
+    });
+    transcricao = tr.text || '';
     if (!transcricao && !rawText) {
       throw badRequest('Não foi possível identificar fala no áudio enviado. Tente gravar novamente mais próximo do microfone.');
     }
@@ -173,17 +111,12 @@ FORMATO JSON EXATO DE SAÍDA:
   ]
 }`;
 
-  const completion = await openai.chat.completions.create({
-    model: 'gpt-4o-mini',
-    temperature: 0.3,
-    response_format: { type: 'json_object' },
-    messages: [
-      { role: 'system', content: systemPrompt },
-      { role: 'user', content: conteudoReuniao },
-    ],
+  const { text: rawJson, provider: usedProvider, model: usedModel } = await llmProvider.generateJson(ctx, {
+    systemPrompt,
+    userContent: conteudoReuniao,
+    tier: 'fast',
+    provider,
   });
-
-  const rawJson = completion.choices?.[0]?.message?.content;
   if (!rawJson) throw new HttpError(502, 'A IA não retornou resposta. Tente novamente.');
 
   let parsed;
@@ -230,17 +163,21 @@ FORMATO JSON EXATO DE SAÍDA:
     items,
   };
 
-  await audit(ctx, 'ai_generate', 'proposta', ctx.companyId, `Proposta gerada por IA${audioFile ? ' (áudio)' : ' (texto)'}: "${proposta.titulo}"`);
-  return { transcricao, proposta };
+  await audit(ctx, 'ai_generate', 'proposta', ctx.companyId, `Proposta gerada por IA (${usedProvider}/${usedModel})${audioFile ? ' (áudio)' : ' (texto)'}: "${proposta.titulo}"`);
+  return { transcricao, proposta, provider: usedProvider, model: usedModel };
 }
 
-async function transcribeAudioChunk(ctx, audioFile) {
+async function transcribeAudioChunk(ctx, audioFile, provider) {
   if (!audioFile?.buffer?.length) {
     throw badRequest('Nenhum áudio enviado para transcrição.');
   }
-  const openai = await getOpenAIClient(ctx.companyId);
-  const text = await transcribeBuffer(openai, audioFile.buffer, audioFile.originalname, audioFile.mimetype);
-  return { text };
+  const tr = await llmProvider.transcribeAudio(ctx, {
+    buffer: audioFile.buffer,
+    filename: audioFile.originalname,
+    mimeType: audioFile.mimetype,
+    provider,
+  });
+  return { text: tr.text, provider: tr.provider, model: tr.model };
 }
 
 module.exports = { generateFromInput, transcribeAudioChunk, getOpenAIStatus, setCompanyOpenAIKey, getOpenAIClient };
