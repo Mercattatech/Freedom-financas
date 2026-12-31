@@ -483,7 +483,14 @@ function AiProvidersPanel() {
                 <h3 className="text-sm font-bold text-[var(--ink)] flex items-center gap-1.5">
                   <Sparkles className="w-4 h-4 text-indigo-500" /> Google Gemini
                 </h3>
-                <p className="text-[11px] text-[var(--muted)]">Chave gerada em aistudio.google.com/apikey</p>
+                <a
+                  href="https://aistudio.google.com/apikey"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-indigo-600 dark:text-indigo-400 hover:underline mt-0.5"
+                >
+                  Gerar chave no Google AI Studio <ExternalLink className="w-3 h-3" />
+                </a>
               </div>
               {s.gemini?.configurado_empresa ? (
                 <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-300">
@@ -547,7 +554,14 @@ function AiProvidersPanel() {
                 <h3 className="text-sm font-bold text-[var(--ink)] flex items-center gap-1.5">
                   <Bot className="w-4 h-4 text-emerald-500" /> OpenAI (ChatGPT)
                 </h3>
-                <p className="text-[11px] text-[var(--muted)]">Chave gerada em platform.openai.com/api-keys</p>
+                <a
+                  href="https://platform.openai.com/api-keys"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-600 dark:text-emerald-400 hover:underline mt-0.5"
+                >
+                  Gerar chave na OpenAI <ExternalLink className="w-3 h-3" />
+                </a>
               </div>
               {s.openai?.configurado_empresa ? (
                 <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-300">
