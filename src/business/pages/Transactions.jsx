@@ -160,7 +160,7 @@ function TransactionsDashboard({ items = [], resumo = {}, situacao = '', tipo = 
       case 'ABERTO':
         return {
           titulo: receita ? 'Dashboard de Contas a Receber em Aberto' : 'Dashboard de Contas a Pagar em Aberto',
-          kpi4Titulo: 'Previsão de Entrada',
+          kpi4Titulo: receita ? 'Previsão de Entrada' : 'Previsão de Saída',
           kpi4Valor: money(stats.somaSaldo),
           kpi4Sub: `${stats.atrasadosCount} vencidas • ${stats.totalItens - stats.atrasadosCount} a vencer`,
         };
