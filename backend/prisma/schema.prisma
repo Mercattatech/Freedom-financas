@@ -547,6 +547,7 @@ model BizCompany {
   aliquota_imposto       Decimal  @default(6) @db.Decimal(6, 3) // % sobre faturamento (deduções)
   aliquota_comissao      Decimal  @default(0) @db.Decimal(6, 3) // % padrão de comissão comercial
   meta_margem_contrato   Decimal  @default(40) @db.Decimal(6, 3) // % alvo de margem de contribuição
+  meta_prolabore_mensal  Decimal? @db.Decimal(14, 2) // meta mensal de pró-labore (R$) para cálculo de cobertura e melhor dia
   rateio_overhead        String   @default("RECEITA") // RECEITA | HORAS | NENHUM
   // Asaas
   asaas_api_key          String?  // criptografada (AES-256-GCM)

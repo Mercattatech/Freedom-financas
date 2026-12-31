@@ -1145,11 +1145,21 @@ async function cashCycle(ctx, { meses = 6 } = {}) {
 
   const totalEntMes = round2(entDia.reduce((s, v) => s + v, 0));
   const totalCompMes = round2(compDia.reduce((s, v) => s + v, 0));
-  const prolaboreMensalMedio = round2(sum(prolaboreTxs, (t) => t.valor) / mesesBase);
+  const mesesComProlabore = new Set(prolaboreTxs.map((t) => ym(toDate(t.vencimento)))).size;
+  const prolaboreHistoricoMedio = prolaboreTxs.length && mesesComProlabore > 0
+    ? round2(sum(prolaboreTxs, (t) => t.valor) / mesesComProlabore)
+    : 0;
+  let metaConfigurada = null;
+  try {
+    const metaRows = await prisma.$queryRawUnsafe(`SELECT "meta_prolabore_mensal" FROM "biz_company" WHERE "id" = $1 LIMIT 1`, ctx.companyId);
+    const rawMeta = num(metaRows?.[0]?.meta_prolabore_mensal);
+    if (rawMeta > 0) metaConfigurada = round2(rawMeta);
+  } catch { /* coluna pode ainda não existir em bancos legados */ }
+  const prolaboreMensalAlvo = metaConfigurada || prolaboreHistoricoMedio;
   const sobraAposComp = round2(totalEntMes - totalCompMes);
-  const sobraAposProlabore = round2(sobraAposComp - prolaboreMensalMedio);
-  const coberturaProlaborePct = prolaboreMensalMedio > 0
-    ? round2(Math.min(200, pct(Math.max(0, sobraAposComp), prolaboreMensalMedio)))
+  const sobraAposProlabore = round2(sobraAposComp - prolaboreMensalAlvo);
+  const coberturaProlaborePct = prolaboreMensalAlvo > 0
+    ? round2(Math.min(200, pct(Math.max(0, sobraAposComp), prolaboreMensalAlvo)))
     : 100;
 
   let acumEnt = 0;
@@ -1187,7 +1197,7 @@ async function cashCycle(ctx, { meses = 6 } = {}) {
     1,
     10,
   );
-  const podeRetirarProlaboreTotal = totalEntMes >= totalCompMes && sobraAposComp >= prolaboreMensalMedio;
+  const podeRetirarProlaboreTotal = totalEntMes >= totalCompMes && sobraAposComp >= prolaboreMensalAlvo;
   const melhorDiaProlabore = 28;
 
   const recomendacaoResumo = cobre100
@@ -1220,11 +1230,15 @@ async function cashCycle(ctx, { meses = 6 } = {}) {
       entradas: totalEntMes,
       compromissos_operacionais: totalCompMes,
       sobra_apos_compromissos: sobraAposComp,
-      prolabore: prolaboreMensalMedio,
+      prolabore: prolaboreMensalAlvo,
       sobra_apos_prolabore: sobraAposProlabore,
     },
     prolabore: {
-      valor_mensal_medio: prolaboreMensalMedio,
+      valor_mensal_medio: prolaboreMensalAlvo,
+      meta_configurada: metaConfigurada,
+      media_historica: prolaboreHistoricoMedio,
+      meses_com_prolabore: mesesComProlabore,
+      origem: metaConfigurada ? 'META' : (prolaboreHistoricoMedio > 0 ? 'HISTORICO' : 'NENHUM'),
       melhor_janela: '28 a 30',
       cobertura_percent: coberturaProlaborePct,
       pode_retirar_total: podeRetirarProlaboreTotal,

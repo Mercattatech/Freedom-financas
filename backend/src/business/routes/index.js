@@ -52,6 +52,7 @@ async function ensureDbColumns() {
       `ALTER TABLE "biz_company" ADD COLUMN IF NOT EXISTS "ai_provider" TEXT`,
       `ALTER TABLE "biz_company" ADD COLUMN IF NOT EXISTS "ai_model_fast" TEXT`,
       `ALTER TABLE "biz_company" ADD COLUMN IF NOT EXISTS "ai_model_deep" TEXT`,
+      `ALTER TABLE "biz_company" ADD COLUMN IF NOT EXISTS "meta_prolabore_mensal" DECIMAL(14,2)`,
       `ALTER TABLE "biz_transaction" ADD COLUMN IF NOT EXISTS "asaas_invoice_id" TEXT`,
       `ALTER TABLE "biz_transaction" ADD COLUMN IF NOT EXISTS "nfse_numero" TEXT`,
       `ALTER TABLE "biz_transaction" ADD COLUMN IF NOT EXISTS "nfse_status" TEXT`,
@@ -137,6 +138,13 @@ function createBizRouter() {
   })));
   r.get('/company', ah(async (req, res) => res.json(await companies.get(req.ctx))));
   r.put('/company', requirePerm('config:write'), ah(async (req, res) => res.json(await companies.update(req.ctx, req.body || {}))));
+  r.put('/company/prolabore-meta', requirePerm('financeiro:write'), ah(async (req, res) => {
+    const raw = req.body?.meta_prolabore_mensal;
+    const val = raw === null || raw === '' || raw === undefined ? null : Math.max(0, Number(raw));
+    const finalVal = val && Number.isFinite(val) && val > 0 ? Math.round(val * 100) / 100 : null;
+    await prisma.$executeRawUnsafe(`UPDATE "biz_company" SET "meta_prolabore_mensal" = $1 WHERE "id" = $2`, finalVal, req.ctx.companyId);
+    res.json({ ok: true, meta_prolabore_mensal: finalVal });
+  }));
 
   // ── ERP Modular: Módulos Contratados, Limites e Histórico ──
   r.get('/modules/catalog', ah(async (req, res) => res.json(await modulesSvc.listCatalog())));

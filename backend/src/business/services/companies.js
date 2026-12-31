@@ -91,7 +91,7 @@ async function get(ctx) {
 
 const EDITABLE = [
   'razao_social', 'nome_fantasia', 'cnpj', 'email', 'telefone', 'site', 'endereco', 'logo_url', 'cor_primaria',
-  'cor_secundaria', 'regime_tributario', 'aliquota_imposto', 'aliquota_comissao', 'meta_margem_contrato',
+  'cor_secundaria', 'regime_tributario', 'aliquota_imposto', 'aliquota_comissao', 'meta_margem_contrato', 'meta_prolabore_mensal',
   'rateio_overhead', 'asaas_ambiente', 'asaas_conta_financeira_id', 'proposta_validade_dias', 'proposta_termos',
   'proposta_rodape',
   'municipal_service_code', 'municipal_service_name', 'nfse_descricao_padrao',

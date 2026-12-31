@@ -55,6 +55,9 @@ function CompanyTab() {
     e.preventDefault();
     const body = { ...c };
     for (const k of ['aliquota_imposto', 'aliquota_comissao', 'meta_margem_contrato', 'proposta_validade_dias']) body[k] = Number(body[k]);
+    body.meta_prolabore_mensal = (body.meta_prolabore_mensal === '' || body.meta_prolabore_mensal === null || body.meta_prolabore_mensal === undefined || Number(body.meta_prolabore_mensal) <= 0)
+      ? null
+      : Number(body.meta_prolabore_mensal);
     for (const k of ['id', 'papel', 'asaas_configurado', 'asaas_api_key_mascarada', 'created_date', 'updated_date', 'created_by', 'plano', 'ativo']) delete body[k];
     save.mutate(body);
   };
@@ -77,6 +80,7 @@ function CompanyTab() {
             <Field label="Imposto sobre faturamento (%)"><Input type="number" step="0.01" value={c.aliquota_imposto} onChange={set('aliquota_imposto')} /></Field>
             <Field label="Comissão comercial padrão (%)"><Input type="number" step="0.1" value={c.aliquota_comissao} onChange={set('aliquota_comissao')} /></Field>
             <Field label="Meta de margem por contrato (%)"><Input type="number" step="1" value={c.meta_margem_contrato} onChange={set('meta_margem_contrato')} /></Field>
+            <Field label="Meta de pró-labore mensal (R$)" hint="Usada no cálculo do melhor dia de vencimento. Vazio = média histórica."><Input type="number" step="0.01" min="0" value={c.meta_prolabore_mensal ?? ''} onChange={set('meta_prolabore_mensal')} placeholder="Ex.: 15000" /></Field>
             <Field label="Rateio do overhead" hint="Como a estrutura é distribuída entre contratos"><Select value={c.rateio_overhead} onChange={set('rateio_overhead')}><option value="RECEITA">Proporcional à receita</option><option value="HORAS">Proporcional às horas</option><option value="NENHUM">Não ratear</option></Select></Field>
           </div>
         </Panel>

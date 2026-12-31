@@ -1,8 +1,9 @@
 import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { AlertTriangle, TrendingUp, Package, CalendarClock, FileSignature, Wallet, RefreshCw, Settings, Trophy, Eye, EyeOff } from 'lucide-react';
-import { useBizQuery } from '../BizContext';
-import { PageHeader, Panel, MonthPicker, Kpi, InfoTip, Loading, ErrorBox, MarginRuler, Money, cx } from '../components/ui';
+import { AlertTriangle, TrendingUp, Package, CalendarClock, FileSignature, Wallet, RefreshCw, Settings, Trophy, Eye, EyeOff, Pencil } from 'lucide-react';
+import { biz } from '../api';
+import { useBiz, useBizQuery, useBizMutation } from '../BizContext';
+import { PageHeader, Panel, MonthPicker, Kpi, InfoTip, Loading, ErrorBox, MarginRuler, Money, Button, Input, cx } from '../components/ui';
 import { TrendChart, Waterfall, CashCycleChart } from '../components/Charts';
 import SituacaoCobrancas from '../components/SituacaoCobrancas';
 import { money, pct, currentYm, monthLong, date } from '../format';
@@ -167,7 +168,15 @@ export default function Dashboard() {
 }
 
 function CashCyclePanel({ data }) {
+  const { can } = useBiz();
+  const [editingMeta, setEditingMeta] = useState(false);
+  const [metaVal, setMetaVal] = useState('');
+  const saveMeta = useBizMutation((body) => biz('/company/prolabore-meta', { method: 'PUT', body }), {
+    success: 'Meta de pró-labore atualizada',
+    onSuccess: () => setEditingMeta(false),
+  });
   const { pmr, pmp, ciclo_financeiro_dias: ciclo, status_ciclo: status, melhor_dia_pagar: diaPagar, melhor_dia_receber: diaReceber, prolabore, medias_mensais: mm, cobre_100_compromissos: cobre100, cobertura_no_melhor_dia_pct: cobPct, recomendacao_resumo: resumo, curva_diaria: curva, periodo } = data;
+  const canEdit = can('financeiro:write');
 
   const badgeCiclo = {
     FAVORAVEL: { label: 'Favorável (recebe antes)', cls: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300' },
@@ -238,18 +247,79 @@ function CashCyclePanel({ data }) {
           )}>
             <div className="flex items-start justify-between gap-2">
               <p className="text-xs font-semibold text-[var(--ink-2)]">Retirada do pró-labore</p>
-              <span className={cx(
-                'text-[10px] font-bold px-2 py-0.5 rounded-full whitespace-nowrap',
-                prolabore.pode_retirar_total ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300' : 'bg-amber-500/15 text-amber-700 dark:text-amber-300',
-              )}>
-                {prolabore.pode_retirar_total ? '100% coberto' : `${pct(prolabore.cobertura_percent)} coberto`}
-              </span>
+              <div className="flex items-center gap-1.5">
+                <span className={cx(
+                  'text-[10px] font-bold px-2 py-0.5 rounded-full whitespace-nowrap',
+                  prolabore.pode_retirar_total ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300' : 'bg-amber-500/15 text-amber-700 dark:text-amber-300',
+                )}>
+                  {prolabore.pode_retirar_total ? '100% coberto' : `${pct(prolabore.cobertura_percent)} coberto`}
+                </span>
+                {canEdit && !editingMeta && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMetaVal(prolabore.meta_configurada ?? prolabore.valor_mensal_medio ?? '');
+                      setEditingMeta(true);
+                    }}
+                    className="inline-flex items-center gap-1 text-[10.5px] font-semibold text-indigo-600 dark:text-indigo-400 hover:underline whitespace-nowrap"
+                    title="Definir meta mensal de pró-labore"
+                  >
+                    <Pencil className="w-3 h-3" />
+                    {prolabore.meta_configurada ? 'Editar' : 'Definir meta'}
+                  </button>
+                )}
+              </div>
             </div>
             <p className="num text-2xl font-extrabold text-[var(--ink)] mt-1">Dia {prolabore.melhor_janela}</p>
-            <p className="text-xs text-[var(--muted)] mt-1">
-              Pró-labore: <b className="text-[var(--ink)] num">{money(prolabore.valor_mensal_medio)}</b>
-              {' · '}Sobra: <b className={cx('num', prolabore.sobra_apos_retirada < 0 ? 'text-[var(--bad)]' : 'text-emerald-700 dark:text-emerald-400')}>{money(prolabore.sobra_apos_retirada)}</b>
-            </p>
+            {editingMeta ? (
+              <form
+                className="mt-2 space-y-1.5"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  saveMeta.mutate({ meta_prolabore_mensal: metaVal === '' ? null : Number(metaVal) });
+                }}
+              >
+                <div className="flex gap-1.5">
+                  <Input
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    inputMode="decimal"
+                    value={metaVal}
+                    onChange={(e) => setMetaVal(e.target.value)}
+                    placeholder="Ex.: 15000"
+                    className="h-8 text-xs num"
+                    autoFocus
+                  />
+                  <Button type="submit" size="sm" loading={saveMeta.isPending} className="h-8 px-2.5 text-xs">Salvar</Button>
+                </div>
+                <div className="flex items-center justify-between text-[11px]">
+                  {prolabore.meta_configurada ? (
+                    <button
+                      type="button"
+                      onClick={() => saveMeta.mutate({ meta_prolabore_mensal: null })}
+                      disabled={saveMeta.isPending}
+                      className="text-amber-700 dark:text-amber-400 hover:underline font-semibold"
+                    >
+                      Usar histórico ({money(prolabore.media_historica)})
+                    </button>
+                  ) : <span />}
+                  <button
+                    type="button"
+                    onClick={() => setEditingMeta(false)}
+                    className="text-[var(--muted)] hover:text-[var(--ink)]"
+                  >
+                    Cancelar
+                  </button>
+                </div>
+              </form>
+            ) : (
+              <p className="text-xs text-[var(--muted)] mt-1">
+                {prolabore.origem === 'META' ? 'Meta definida' : (prolabore.meses_com_prolabore > 0 ? `Média (${prolabore.meses_com_prolabore}m)` : 'Pró-labore')}:{' '}
+                <b className="text-[var(--ink)] num">{money(prolabore.valor_mensal_medio)}</b>
+                {' · '}Sobra: <b className={cx('num', prolabore.sobra_apos_retirada < 0 ? 'text-[var(--bad)]' : 'text-emerald-700 dark:text-emerald-400')}>{money(prolabore.sobra_apos_retirada)}</b>
+              </p>
+            )}
           </div>
         </div>
 
