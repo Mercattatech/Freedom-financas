@@ -143,7 +143,7 @@ async function create(ctx, data) {
   }
 
   if (!data.descricao) throw badRequest('Informe a descrição');
-  const valorUsdInput = tipo === 'RECEITA' && num(data.valor_usd) > 0 ? round2(data.valor_usd) : null;
+  const valorUsdInput = num(data.valor_usd) > 0 ? round2(data.valor_usd) : null;
   let cotacaoUsd = null;
   let cotacaoData = null;
   let valor = round2(data.valor);
@@ -375,7 +375,7 @@ async function update(ctx, id, data) {
   if (patch.valor_pago !== undefined) patch.valor_pago = round2(patch.valor_pago);
 
   // Tratamento de Valor em Dólar (US$)
-  if (t.tipo === 'RECEITA' && data.valor_usd !== undefined) {
+  if (data.valor_usd !== undefined) {
     if (data.valor_usd === null || data.valor_usd === '') {
       patch.valor_usd = null;
       patch.cotacao_usd = null;
@@ -443,7 +443,7 @@ async function pay(ctx, id, data = {}) {
   let valorBaseBrl = num(t.valor);
   let fxPatch = {};
   let fxLog = '';
-  if (t.tipo === 'RECEITA' && num(t.valor_usd) > 0 && data.recalcular_cambio !== false) {
+  if (num(t.valor_usd) > 0 && data.recalcular_cambio !== false) {
     let cotacaoFechamento = null;
     let dataCotacaoRef = null;
     if (num(data.cotacao_usd) > 0) {

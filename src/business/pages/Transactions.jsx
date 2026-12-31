@@ -1162,7 +1162,7 @@ export function TransactionForm({ tipo, initial, onClose, onDelete, presetContra
         body: {
           data_pagamento: f.data_pagamento,
           bank_account_id: f.bank_account_id || undefined,
-          ...(receita && Number(f.valor_usd) > 0 ? {
+          ...(Number(f.valor_usd) > 0 ? {
             recalcular_cambio: true,
             cotacao_usd: Number(f.cotacao_usd) > 0 ? Number(f.cotacao_usd) : undefined,
             cotacao_data: f.cotacao_data || undefined,
@@ -1181,11 +1181,9 @@ export function TransactionForm({ tipo, initial, onClose, onDelete, presetContra
       client_id: receita ? f.client_id || null : null, supplier_id: !receita ? f.supplier_id || null : null, contract_id: f.contract_id || null,
       account_id: f.account_id || null, cost_center_id: f.cost_center_id || null, forma_pagamento: f.forma_pagamento || null,
       documento: f.documento || null, observacoes: f.observacoes || null,
-      ...(receita ? {
-        valor_usd: f.valor_usd !== '' && f.valor_usd !== null && Number(f.valor_usd) > 0 ? Number(f.valor_usd) : null,
-        cotacao_usd: f.valor_usd !== '' && Number(f.valor_usd) > 0 && Number(f.cotacao_usd) > 0 ? Number(f.cotacao_usd) : null,
-        cotacao_data: f.valor_usd !== '' && Number(f.valor_usd) > 0 && f.cotacao_data ? f.cotacao_data : null,
-      } : {}),
+      valor_usd: f.valor_usd !== '' && f.valor_usd !== null && Number(f.valor_usd) > 0 ? Number(f.valor_usd) : null,
+      cotacao_usd: f.valor_usd !== '' && Number(f.valor_usd) > 0 && Number(f.cotacao_usd) > 0 ? Number(f.cotacao_usd) : null,
+      cotacao_data: f.valor_usd !== '' && Number(f.valor_usd) > 0 && f.cotacao_data ? f.cotacao_data : null,
     };
     if (isNew) {
       if (f.modo === 'PARCELAS') body.parcelas = Number(f.n);
@@ -1228,46 +1226,44 @@ export function TransactionForm({ tipo, initial, onClose, onDelete, presetContra
         <Field label="Descrição" className="sm:col-span-2"><Input required value={f.descricao} onChange={set('descricao')} placeholder={receita ? 'Mensalidade outubro — Locadora Alfa' : 'Edição de vídeos — freelancer'} /></Field>
         <Field label={f.modo === 'PARCELAS' ? 'Valor total (R$)' : 'Valor (R$)'}><MoneyInput required value={f.valor} onChange={set('valor')} /></Field>
         <Field label={f.modo === 'UNICA' ? 'Vencimento' : '1º vencimento'}><Input type="date" required value={f.vencimento} onChange={set('vencimento')} /></Field>
-        {receita && (
-          <div className="sm:col-span-2 rounded-xl border border-emerald-500/25 bg-emerald-50/40 dark:bg-emerald-950/20 p-3 space-y-2.5">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="text-xs font-bold text-emerald-800 dark:text-emerald-300 flex items-center gap-1.5">
-                <DollarSign className="w-4 h-4" /> Valor em Dólar (US$) — opcional
-              </span>
-              <button
-                type="button"
-                onClick={() => buscarCambio(f.baixar_agora || jaPago ? f.data_pagamento : f.vencimento, f.valor_usd, true)}
-                disabled={fxLoading}
-                className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300 hover:underline disabled:opacity-50"
-              >
-                <RefreshCw className={cx('w-3 h-3', fxLoading && 'animate-spin')} />
-                {fxLoading ? 'Consultando câmbio…' : 'Atualizar câmbio'}
-              </button>
-            </div>
-            <div className="grid sm:grid-cols-2 gap-3">
-              <Field label="Valor em Dólar (US$)">
-                <MoneyInput value={f.valor_usd} onChange={onChangeUsd} placeholder="Ex.: 1000.00" />
-              </Field>
-              <Field label="Câmbio USD/BRL (R$ por US$ 1)">
-                <Input
-                  type="number"
-                  step="0.0001"
-                  inputMode="decimal"
-                  className="num"
-                  value={f.cotacao_usd}
-                  onChange={(e) => onChangeCotacao(e.target.value === '' ? '' : Number(e.target.value))}
-                  placeholder="Buscado automaticamente"
-                />
-              </Field>
-            </div>
-            <p className="text-[11px] text-[var(--muted)] leading-snug">
-              {Number(f.cotacao_usd) > 0 && f.cotacao_data
-                ? <>Cotação {fxFonte || 'Banco Central (PTAX)'} (ref. <b>{date(f.cotacao_data)}</b>). </>
-                : <>Informe o valor em dólar para converter automaticamente pela cotação oficial do Banco Central (PTAX). </>}
-              Ao dar baixa/fechar a conta, o valor em <b>R$</b> é recalculado automaticamente pelo câmbio do dia do fechamento.
-            </p>
+        <div className="sm:col-span-2 rounded-xl border border-emerald-500/25 bg-emerald-50/40 dark:bg-emerald-950/20 p-3 space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-xs font-bold text-emerald-800 dark:text-emerald-300 flex items-center gap-1.5">
+              <DollarSign className="w-4 h-4" /> Valor em Dólar (US$) — opcional
+            </span>
+            <button
+              type="button"
+              onClick={() => buscarCambio(f.baixar_agora || jaPago ? f.data_pagamento : f.vencimento, f.valor_usd, true)}
+              disabled={fxLoading}
+              className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300 hover:underline disabled:opacity-50"
+            >
+              <RefreshCw className={cx('w-3 h-3', fxLoading && 'animate-spin')} />
+              {fxLoading ? 'Consultando câmbio…' : 'Atualizar câmbio'}
+            </button>
           </div>
-        )}
+          <div className="grid sm:grid-cols-2 gap-3">
+            <Field label="Valor em Dólar (US$)">
+              <MoneyInput value={f.valor_usd} onChange={onChangeUsd} placeholder="Ex.: 1000.00" />
+            </Field>
+            <Field label="Câmbio USD/BRL (R$ por US$ 1)">
+              <Input
+                type="number"
+                step="0.0001"
+                inputMode="decimal"
+                className="num"
+                value={f.cotacao_usd}
+                onChange={(e) => onChangeCotacao(e.target.value === '' ? '' : Number(e.target.value))}
+                placeholder="Buscado automaticamente"
+              />
+            </Field>
+          </div>
+          <p className="text-[11px] text-[var(--muted)] leading-snug">
+            {Number(f.cotacao_usd) > 0 && f.cotacao_data
+              ? <>Cotação {fxFonte || 'Banco Central (PTAX)'} (ref. <b>{date(f.cotacao_data)}</b>). </>
+              : <>Informe o valor em dólar para converter automaticamente pela cotação oficial do Banco Central (PTAX). </>}
+            Ao dar baixa/fechar a conta, o valor em <b>R$</b> é recalculado automaticamente pelo câmbio do dia do fechamento.
+          </p>
+        </div>
         {receita ? (
           <Field label="Cliente"><Select value={f.client_id} onChange={set('client_id')}><option value="">Sem cliente</option>{L.clients.map((c) => <option key={c.id} value={c.id}>{c.nome_fantasia || c.nome}</option>)}</Select></Field>
         ) : (
@@ -1409,7 +1405,7 @@ export function TransactionForm({ tipo, initial, onClose, onDelete, presetContra
 function PayModal({ t, onClose }) {
   const L = useLookups();
   const receita = t.tipo === 'RECEITA';
-  const hasUsd = receita && Number(t.valor_usd) > 0;
+  const hasUsd = Number(t.valor_usd) > 0;
   const [f, setF] = useState({
     valor: t.saldo,
     data_pagamento: todayYmd(),
