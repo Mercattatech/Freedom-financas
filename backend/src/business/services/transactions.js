@@ -534,12 +534,20 @@ async function cancel(ctx, id, { motivo } = {}) {
   return decorate(upd);
 }
 
-async function remove(ctx, id) {
+async function remove(ctx, id, { force = false } = {}) {
   const t = await get(ctx, id);
-  if (t.status === 'PAGO' || num(t.valor_pago) > 0) throw badRequest('Lançamentos com baixa não podem ser excluídos. Estorne ou cancele.');
-  if (t.asaas_payment_id) await cancel(ctx, id);
+  const wasPaid = t.status === 'PAGO' || num(t.valor_pago) > 0;
+  if (wasPaid && !force) throw badRequest('Lançamentos com baixa não podem ser excluídos sem confirmação. Estorne a baixa ou confirme a exclusão forçada.');
+  if (t.asaas_payment_id && !['RECEIVED', 'CONFIRMED', 'RECEIVED_IN_CASH', 'DELETED'].includes(t.asaas_status)) {
+    try {
+      const company = await prisma.bizCompany.findUnique({ where: { id: ctx.companyId } });
+      await new AsaasClient(company).deletePayment(t.asaas_payment_id);
+    } catch (e) {
+      console.error('[biz] deletePayment em remove:', e.message);
+    }
+  }
   await prisma.bizTransaction.delete({ where: { id } });
-  await audit(ctx, 'delete', 'lancamento', id, `Lançamento "${t.descricao}" excluído`);
+  await audit(ctx, 'delete', 'lancamento', id, `Lançamento "${t.descricao}" excluído${wasPaid ? ` (estava pago: R$ ${num(t.valor_pago) || num(t.valor)})` : ''}`);
   return { success: true };
 }
 
@@ -728,18 +736,17 @@ async function batchCancel(ctx, { ids, motivo, cancelar_asaas = false }) {
 }
 
 /** Exclusão em massa (para não pagos) */
-async function batchDelete(ctx, { ids }) {
+async function batchDelete(ctx, { ids, force = false }) {
   if (!Array.isArray(ids) || !ids.length) throw badRequest('Nenhum lançamento selecionado');
 
-  const res = await prisma.bizTransaction.deleteMany({
-    where: {
-      id: { in: ids },
-      company_id: ctx.companyId,
-      status: { not: 'PAGO' },
-    },
-  });
+  const where = {
+    id: { in: ids },
+    company_id: ctx.companyId,
+    ...(force ? {} : { status: { not: 'PAGO' } }),
+  };
+  const res = await prisma.bizTransaction.deleteMany({ where });
 
-  await audit(ctx, 'delete', 'lancamento', null, `Exclusão em massa de ${res.count} lançamentos`);
+  await audit(ctx, 'delete', 'lancamento', null, `Exclusão em massa de ${res.count} lançamentos${force ? ' (incluindo pagos)' : ''}`);
   return { ok: true, count: res.count };
 }
 

@@ -280,7 +280,9 @@ function createBizRouter() {
   r.get('/transactions/:id', ah(async (req, res) => res.json(await transactions.get(req.ctx, req.params.id))));
   r.post('/transactions', finWrite, ah(async (req, res) => res.status(201).json(await transactions.create(req.ctx, req.body || {}))));
   r.put('/transactions/:id', finWrite, ah(async (req, res) => res.json(await transactions.update(req.ctx, req.params.id, req.body || {}))));
-  r.delete('/transactions/:id', finWrite, ah(async (req, res) => res.json(await transactions.remove(req.ctx, req.params.id))));
+  r.delete('/transactions/:id', finWrite, ah(async (req, res) => res.json(await transactions.remove(req.ctx, req.params.id, {
+    force: req.query.force === '1' || req.query.force === 'true' || req.body?.force === true,
+  }))));
   r.post('/transactions/:id/pay', finWrite, ah(async (req, res) => res.json(await transactions.pay(req.ctx, req.params.id, req.body || {}))));
   r.post('/transactions/:id/reopen', finWrite, ah(async (req, res) => res.json(await transactions.reopen(req.ctx, req.params.id))));
   r.post('/transactions/:id/cancel', finWrite, ah(async (req, res) => res.json(await transactions.cancel(req.ctx, req.params.id, req.body || {}))));

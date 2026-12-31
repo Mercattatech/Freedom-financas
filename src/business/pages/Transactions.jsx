@@ -503,7 +503,7 @@ export default function Transactions({ tipo }) {
   });
   const write = can('financeiro:write');
 
-  const act = useBizMutation(({ id, action, body, method = 'POST' }) => biz(`/transactions/${id}${action ? `/${action}` : ''}`, { method, body }), {
+  const act = useBizMutation(({ id, action, body, method = 'POST', force }) => biz(`/transactions/${id}${action ? `/${action}` : ''}`, { method, body, ...(force ? { query: { force: '1' } } : {}) }), {
     success: (_, v) => ({ cancel: 'Lançamento cancelado', reopen: 'Baixa estornada', charge: 'Cobrança emitida no Asaas', '': 'Lançamento excluído' })[v.action ?? ''] || 'Feito',
   });
 
@@ -1013,6 +1013,21 @@ export default function Transactions({ tipo }) {
                             {t.asaas_invoice_url && <Button size="sm" variant="ghost" icon={Link2} onClick={() => { navigator.clipboard.writeText(t.asaas_invoice_url); toast.success('Link de pagamento copiado'); }} title="Copiar link de pagamento" aria-label="Copiar link de pagamento" />}
                             {t.asaas_pix_payload && <Button size="sm" variant="ghost" icon={Copy} onClick={() => { navigator.clipboard.writeText(t.asaas_pix_payload); toast.success('PIX copia e cola copiado'); }} title="Copiar PIX copia e cola" aria-label="Copiar PIX" />}
                             {['PAGO', 'PARCIAL'].includes(t.status) && <Button size="sm" variant="ghost" icon={Undo2} onClick={() => window.confirm('Estornar a baixa deste lançamento?') && act.mutate({ id: t.id, action: 'reopen' })} title="Estornar baixa" aria-label="Estornar baixa" />}
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              icon={Trash2}
+                              className="text-[var(--muted)] hover:text-[var(--bad)]"
+                              onClick={() => {
+                                const isPaid = t.status === 'PAGO' || Number(t.valor_pago) > 0;
+                                const msg = isPaid
+                                  ? `Este lançamento já está PAGO/PARCIAL (${money(t.valor_pago || t.valor)}).\nTem certeza que deseja excluí-lo permanentemente (ex.: duplicidade)?`
+                                  : `Excluir permanentemente "${t.descricao}"?`;
+                                if (window.confirm(msg)) act.mutate({ id: t.id, action: '', method: 'DELETE', force: isPaid });
+                              }}
+                              title="Excluir lançamento"
+                              aria-label="Excluir lançamento"
+                            />
                             {t.status === 'PENDENTE' && <Button size="sm" variant="ghost" icon={Ban} onClick={() => { const m = window.prompt('Motivo do cancelamento (opcional)'); if (m !== null) act.mutate({ id: t.id, action: 'cancel', body: { motivo: m } }); }} title="Cancelar" aria-label="Cancelar" />}
                           </div>
                         )}
@@ -1060,7 +1075,7 @@ export default function Transactions({ tipo }) {
         </div>
       )}
 
-      {editing && <TransactionForm tipo={tipo} initial={editing} onClose={() => setEditing(null)} onDelete={(id) => act.mutate({ id, action: '', method: 'DELETE' }, { onSuccess: () => setEditing(null) })} />}
+      {editing && <TransactionForm tipo={tipo} initial={editing} onClose={() => setEditing(null)} onDelete={(id, force) => act.mutate({ id, action: '', method: 'DELETE', force }, { onSuccess: () => setEditing(null) })} />}
       {paying && <PayModal t={paying} onClose={() => setPaying(null)} />}
       {linkModal && <PaymentLinkModal onClose={() => setLinkModal(false)} />}
       {subscriptionModal && (
@@ -1210,7 +1225,22 @@ export function TransactionForm({ tipo, initial, onClose, onDelete, presetContra
   return (
     <Modal open onClose={onClose} width={680} title={isNew ? (receita ? 'Nova conta a receber' : 'Nova conta a pagar') : (receita ? 'Editar conta a receber' : 'Editar conta a pagar')}
       footer={<>
-        {!isNew && onDelete && initial.status !== 'PAGO' && <Button variant="danger" icon={Trash2} className="mr-auto" onClick={() => window.confirm('Excluir este lançamento?') && onDelete(initial.id)}>Excluir</Button>}
+        {!isNew && onDelete && (
+          <Button
+            variant="danger"
+            icon={Trash2}
+            className="mr-auto"
+            onClick={() => {
+              const isPaid = jaPago || Number(initial.valor_pago) > 0;
+              const msg = isPaid
+                ? `Este lançamento já está PAGO/PARCIAL (${money(initial.valor_pago || initial.valor)}).\nTem certeza que deseja excluí-lo permanentemente (ex.: duplicidade)?`
+                : 'Excluir este lançamento?';
+              if (window.confirm(msg)) onDelete(initial.id, isPaid);
+            }}
+          >
+            Excluir
+          </Button>
+        )}
         <Button variant="secondary" onClick={onClose}>Cancelar</Button>
         <Button type="submit" form="txform" loading={save.isPending}>{isNew ? 'Lançar' : 'Salvar'}</Button>
       </>}>
@@ -2401,8 +2431,9 @@ function BatchCancelModal({ ids, count, onClose, onSuccess }) {
 }
 
 function BatchDeleteModal({ ids, count, onClose, onSuccess }) {
+  const [incluirPagos, setIncluirPagos] = useState(false);
   const act = useBizMutation((body) => biz('/transactions/batch/delete', { method: 'POST', body }), {
-    success: (r) => `${r.count} lançamentos excluídos!`,
+    success: (r) => `${r.count} lançamento(s) excluído(s)!`,
     onSuccess: () => {
       onSuccess();
       onClose();
@@ -2414,21 +2445,37 @@ function BatchDeleteModal({ ids, count, onClose, onSuccess }) {
       open
       onClose={onClose}
       title="Excluir lançamentos em lote"
-      description={`Tem certeza que deseja excluir ${count} lançamentos? Lançamentos com pagamentos já realizados serão preservados por segurança.`}
+      description={`Tem certeza que deseja excluir ${count} lançamentos?`}
       footer={
         <>
           <Button variant="secondary" onClick={onClose}>Cancelar</Button>
           <Button
             variant="danger"
             loading={act.isPending}
-            onClick={() => act.mutate({ ids })}
+            onClick={() => act.mutate({ ids, force: incluirPagos })}
           >
             Excluir lançamentos
           </Button>
         </>
       }
     >
-      <p className="text-sm text-[var(--bad)] font-semibold">Esta ação é irreversível.</p>
+      <div className="space-y-3">
+        <label className="flex items-start gap-2.5 text-sm cursor-pointer p-3 rounded-lg border border-[var(--line)] bg-[var(--paper)]">
+          <input
+            type="checkbox"
+            checked={incluirPagos}
+            onChange={(e) => setIncluirPagos(e.target.checked)}
+            className="w-4 h-4 mt-0.5 accent-red-600"
+          />
+          <span>
+            <b className="text-[var(--ink)]">Incluir lançamentos já pagos/recebidos</b>
+            <span className="block text-xs text-[var(--muted)] mt-0.5">
+              Útil para remover duplicidades. Se desmarcado, apenas lançamentos em aberto serão excluídos.
+            </span>
+          </span>
+        </label>
+        <p className="text-sm text-[var(--bad)] font-semibold">Esta ação é irreversível.</p>
+      </div>
     </Modal>
   );
 }
