@@ -420,7 +420,7 @@ async function updateCompanyAiConfig(ctx, body = {}) {
       conexao.gemini = { ok: true, removida: true };
     } else {
       const clean = String(val).trim();
-      if (!clean.startsWith('AIza')) throw badRequest('A chave do Google Gemini deve começar com "AIza".');
+      if (clean.length < 20) throw badRequest('Chave do Google Gemini inválida. Copie a chave completa gerada no Google AI Studio (ex.: AIza... ou AQ....).');
       try {
         await fetchGeminiModels(clean, true);
         conexao.gemini = { ok: true };

@@ -519,7 +519,7 @@ function AiProvidersPanel() {
               ) : (
                 <>
                   <AlertTriangle className="w-4 h-4 text-amber-500 shrink-0" />
-                  <span>Cole sua chave <code className="font-mono text-[11px]">AIza...</code> para usar o Gemini.</span>
+                  <span>Cole sua chave do Google AI Studio (<code className="font-mono text-[11px]">AIza...</code> ou <code className="font-mono text-[11px]">AQ....</code>).</span>
                 </>
               )}
             </div>
@@ -530,7 +530,7 @@ function AiProvidersPanel() {
                   type="password"
                   value={geminiKey}
                   onChange={(e) => setGeminiKey(e.target.value)}
-                  placeholder={s.gemini?.configurado_empresa ? 'Nova chave AIza... para substituir' : 'AIza...'}
+                  placeholder={s.gemini?.configurado_empresa ? 'Nova chave para substituir' : 'AIza... ou AQ....'}
                   autoComplete="off"
                 />
               </div>
