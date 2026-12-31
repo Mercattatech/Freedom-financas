@@ -15,7 +15,9 @@ const PERIOD_PRESETS = [
   ['SEMANA', 'Semana'],
   ['15D', '15 dias'],
   ['MES', 'Este mês'],
+  ['PROX_MES', 'Próximo mês'],
   ['30D', '30 dias'],
+  ['PROX_TRIMESTRE', 'Próximo trimestre'],
   ['PERSONALIZADO', 'Personalizado'],
 ];
 
@@ -205,7 +207,9 @@ function TransactionsDashboard({ items = [], resumo = {}, situacao = '', tipo = 
     SEMANA: 'Esta semana',
     '15D': 'Últimos 15 dias',
     MES: 'Este mês',
+    PROX_MES: 'Próximo mês',
     '30D': 'Últimos 30 dias',
+    PROX_TRIMESTRE: 'Próximo trimestre',
     PERSONALIZADO: `Personalizado (${date(from)} até ${date(to)})`,
     TODOS: 'Todo o período',
   }[periodoPreset] || 'Período ativo';
@@ -603,11 +607,21 @@ export default function Transactions({ tipo }) {
       const end = new Date(now.getFullYear(), now.getMonth() + 1, 0);
       setFrom(fmt(start));
       setTo(fmt(end));
+    } else if (preset === 'PROX_MES') {
+      const start = new Date(now.getFullYear(), now.getMonth() + 1, 1);
+      const end = new Date(now.getFullYear(), now.getMonth() + 2, 0);
+      setFrom(fmt(start));
+      setTo(fmt(end));
     } else if (preset === '30D') {
       const d = new Date(now);
       d.setDate(d.getDate() - 29);
       setFrom(fmt(d));
       setTo(fmt(now));
+    } else if (preset === 'PROX_TRIMESTRE') {
+      const start = new Date(now.getFullYear(), now.getMonth() + 1, 1);
+      const end = new Date(now.getFullYear(), now.getMonth() + 4, 0);
+      setFrom(fmt(start));
+      setTo(fmt(end));
     } else if (preset === 'TODOS') {
       setFrom('');
       setTo('');
