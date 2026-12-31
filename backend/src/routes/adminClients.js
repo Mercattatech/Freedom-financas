@@ -6,6 +6,7 @@ const crypto = require('crypto');
 const { PrismaClient } = require('@prisma/client');
 const { authenticateToken } = require('../middleware/auth');
 const companies = require('../business/services/companies');
+const modulesSvc = require('../business/services/modules');
 const personalKeys = require('../personal/apiKeys');
 
 const baseUrl = (req) => process.env.APP_URL || req.headers.origin || `${req.headers['x-forwarded-proto'] || req.protocol}://${req.get('host')}`;
@@ -49,7 +50,7 @@ async function saveProfile(userId, { qtd_pessoas_familia, telefone, observacoes 
 
 const ah = (fn) => (req, res) => fn(req, res).catch((e) => {
   console.error('[admin clientes]', e.message);
-  res.status(e.status || 500).json({ message: e.message });
+  res.status(e.status || 500).json({ message: e.message, ...(e.details ? { details: e.details } : {}) });
 });
 const err = (status, message) => Object.assign(new Error(message), { status });
 
@@ -232,6 +233,7 @@ router.get('/empresas', ah(async (req, res) => {
     select: {
       id: true, razao_social: true, nome_fantasia: true, cnpj: true, email: true, telefone: true, plano: true, ativo: true, created_date: true,
       members: { orderBy: { created_date: 'asc' }, select: { id: true, user_id: true, email: true, papel: true, ativo: true, created_date: true } },
+      modules: { select: { module_code: true, ativo: true, plano_vinculado: true, origem: true, limite_veiculos: true, limite_usuarios: true, limite_filiais: true, pendente_encerramento: true } },
     },
   });
   const ids = [...new Set(list.flatMap((c) => c.members.map((m) => m.user_id)))];
@@ -241,13 +243,48 @@ router.get('/empresas', ah(async (req, res) => {
 }));
 
 router.post('/empresas', ah(async (req, res) => {
-  const { razao_social, nome_fantasia, cnpj, email_empresa, telefone, plano, admin = {} } = req.body || {};
+  const { razao_social, nome_fantasia, cnpj, email_empresa, telefone, plano, admin = {}, modulos = [] } = req.body || {};
   if (!razao_social) throw err(400, 'Informe a razão social');
   const { user, senha, existente } = await ensureUser({ email: admin.email, full_name: admin.full_name, password: admin.password });
   // O primeiro administrador fica como proprietário (OWNER) da empresa
   const company = await companies.create(user, { razao_social, nome_fantasia, cnpj, email: email_empresa || user.email, telefone });
   if (plano) await prisma.bizCompany.update({ where: { id: company.id }, data: { plano } });
+  if (Array.isArray(modulos) && modulos.length) {
+    for (const code of modulos.filter(Boolean)) {
+      await modulesSvc.toggleModule(
+        { companyId: company.id, userId: req.user.id, email: req.user.email, isPlatformAdmin: true },
+        code,
+        { ativo: true, plano_vinculado: plano || company.plano, motivo: 'Ativação pelo Admin no cadastro da empresa' },
+      );
+    }
+  }
   res.status(201).json({ company, admin: { email: user.email, senha_provisoria: senha, existente } });
+}));
+
+router.get('/empresas/:id/modulos', ah(async (req, res) => {
+  const [modules, history] = await Promise.all([
+    modulesSvc.getCompanyModules(req.params.id),
+    modulesSvc.listHistory(req.params.id),
+  ]);
+  res.json({ modules, history });
+}));
+
+router.post('/empresas/:id/modulos/:code/toggle', ah(async (req, res) => {
+  const result = await modulesSvc.toggleModule(
+    { companyId: req.params.id, userId: req.user.id, email: req.user.email, isPlatformAdmin: true },
+    req.params.code,
+    req.body || {},
+  );
+  res.json(result);
+}));
+
+router.put('/empresas/:id/modulos/:code/limits', ah(async (req, res) => {
+  const result = await modulesSvc.updateLimits(
+    { companyId: req.params.id, userId: req.user.id, email: req.user.email, isPlatformAdmin: true },
+    req.params.code,
+    req.body || {},
+  );
+  res.json(result);
 }));
 
 router.put('/empresas/:id', ah(async (req, res) => {

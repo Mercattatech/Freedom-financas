@@ -11,6 +11,7 @@ import { date, money } from '../format';
 
 const TABS = [
   ['empresa', 'Empresa e marca'],
+  ['modulos', 'Módulos Contratados'],
   ['asaas', 'Asaas'],
   ['nfse', 'Nota Fiscal (NFS-e)'],
   ['ia', 'Controle por IA (Claude & ChatGPT)'],
@@ -29,6 +30,7 @@ export default function Settings() {
       <PageHeader title="Configurações" />
       <Tabs tabs={TABS} value={tab} onChange={(k) => setSp({ aba: k })} />
       {tab === 'empresa' && <CompanyTab />}
+      {tab === 'modulos' && <ModulesTab />}
       {tab === 'asaas' && <AsaasTab />}
       {tab === 'nfse' && <NfseTab />}
       {tab === 'ia' && <McpTab />}
@@ -1004,7 +1006,256 @@ function AccountsTab() {
   );
 }
 
-const PAPEIS = [['OWNER', 'Proprietário'], ['ADMIN', 'Administrador (acesso total + MCP)'], ['COLABORADOR', 'Colaborador (só contas a pagar/receber)'], ['FINANCEIRO', 'Financeiro'], ['COMERCIAL', 'Comercial'], ['OPERACIONAL', 'Operacional'], ['LEITURA', 'Somente leitura']];
+const PAPEIS = [
+  ['OWNER', 'Proprietário'],
+  ['ADMIN', 'Administrador (acesso total + MCP)'],
+  ['GERENTE_FILIAL', 'Gerente de Filial'],
+  ['GESTOR_FROTA', 'Gestor de Frota'],
+  ['ATENDENTE', 'Atendente'],
+  ['COMERCIAL', 'Comercial'],
+  ['FINANCEIRO', 'Financeiro'],
+  ['OFICINA', 'Responsável pela Oficina'],
+  ['MULTAS', 'Responsável por Multas'],
+  ['VISTORIADOR', 'Vistoriador'],
+  ['OPERACIONAL', 'Operacional'],
+  ['CLIENTE_CORPORATIVO', 'Cliente Corporativo'],
+  ['AUDITOR', 'Auditor'],
+  ['LEITURA', 'Somente leitura'],
+  ['COLABORADOR', 'Colaborador (só contas a pagar/receber)'],
+];
+
+function ModulesTab() {
+  const { refetchCompanies, isPlatformAdmin } = useBiz();
+  const modsQ = useBizQuery('/modules');
+  const histQ = useBizQuery('/modules/history');
+  const pendingQ = useBizQuery('/modules/LOCADORA_VEICULOS/pending-closures');
+  const [limitForm, setLimitForm] = useState(null);
+  const [deactivateConfirm, setDeactivateConfirm] = useState(null);
+
+  const toggle = useBizMutation(
+    ({ code, body }) => biz(`/modules/${code}/toggle`, { method: 'POST', body }),
+    {
+      onSuccess: (res) => {
+        refetchCompanies();
+        modsQ.refetch();
+        histQ.refetch();
+        setDeactivateConfirm(null);
+        toast.success(res.module?.ativo
+          ? 'Módulo ativado com sucesso! Menus e rotas liberados.'
+          : `Módulo desativado com preservação de dados.${res.pendente_encerramento ? ` (${res.contratos_ativos} contrato(s) ativo(s) marcado(s) para tratamento administrativo)` : ''}`);
+      },
+    },
+  );
+
+  const saveLimits = useBizMutation(
+    ({ code, body }) => biz(`/modules/${code}/limits`, { method: 'PUT', body }),
+    {
+      success: 'Limites e plano comercial atualizados',
+      onSuccess: () => { setLimitForm(null); modsQ.refetch(); histQ.refetch(); refetchCompanies(); },
+    },
+  );
+
+  const handleToggle = (m) => {
+    if (!m.ativo) {
+      toggle.mutate({ code: m.codigo, body: { ativo: true } });
+      return;
+    }
+    const activeRentals = m.uso_atual?.contratos_ativos || 0;
+    if (activeRentals > 0) {
+      setDeactivateConfirm(m);
+      return;
+    }
+    if (window.confirm(`Desativar o módulo "${m.nome}"? Todos os dados serão preservados.`)) {
+      toggle.mutate({ code: m.codigo, body: { ativo: false } });
+    }
+  };
+
+  if (modsQ.isLoading) return <Loading />;
+  const mods = modsQ.data || [];
+  const pendingData = pendingQ.data || {};
+  const hasPendingClosures = (pendingData.contratos_pendentes?.length || 0) > 0 || (pendingData.lancamentos_abertos?.length || 0) > 0;
+
+  return (
+    <div className="space-y-6">
+      <Panel title="Módulos Contratados e Limites da Empresa">
+        <p className="text-sm text-[var(--ink-2)] mb-4">
+          Controle comercial de módulos especializados por empresa, plano vinculado e limites de veículos, usuários e filiais. A desativação preserva integralmente os dados e obrigações financeiras existentes.
+        </p>
+        {!isPlatformAdmin && (
+          <div className="mb-4 rounded-xl border border-[var(--line)] bg-[var(--paper)] px-4 py-3 text-xs text-[var(--ink-2)]">
+            <b>Visualização contratada:</b> somente o administrador autorizado da plataforma Mercatta Freedom pode conceder, revogar módulos comerciais ou ampliar limites contratados.
+          </div>
+        )}
+        <div className="grid lg:grid-cols-2 gap-4">
+          {mods.map((m) => (
+            <div key={m.codigo} className={cx('rounded-xl border p-4 flex flex-col justify-between gap-4', m.ativo ? 'border-[var(--in)]/50 bg-[var(--in-soft)]/25' : 'border-[var(--line)] bg-[var(--paper)]/50')}>
+              <div>
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <span className="text-[11px] font-bold uppercase tracking-wider text-[var(--muted)]">{m.categoria} · v{m.versao}</span>
+                    <h3 className="text-base font-extrabold mt-0.5">{m.nome}</h3>
+                  </div>
+                  <StatusPill status={m.ativo ? 'ATIVO' : 'INATIVO'} label={!m.disponivel ? 'Roadmap' : m.ativo ? 'Ativo' : 'Desativado'} />
+                </div>
+                <p className="text-xs text-[var(--ink-2)] mt-2 leading-relaxed">{m.descricao}</p>
+                {m.pendente_encerramento && !m.ativo && (
+                  <p className="text-xs text-[var(--warn)] bg-[var(--warn-soft)] rounded-lg px-2.5 py-1.5 mt-2 font-semibold">
+                    Desativado com pendência administrativa: há contratos/locações ativos preservados.
+                  </p>
+                )}
+                {m.disponivel && (
+                  <div className="grid grid-cols-3 gap-2 mt-3 text-xs">
+                    <div className="rounded-lg bg-[var(--surface)] border border-[var(--line)] p-2">
+                      <span className="text-[var(--muted)] block">Veículos</span>
+                      <b className="num">{m.uso_atual?.veiculos ?? 0} / {m.limite_veiculos ?? '∞'}</b>
+                    </div>
+                    <div className="rounded-lg bg-[var(--surface)] border border-[var(--line)] p-2">
+                      <span className="text-[var(--muted)] block">Usuários</span>
+                      <b className="num">{m.uso_atual?.usuarios ?? 0} / {m.limite_usuarios ?? '∞'}</b>
+                    </div>
+                    <div className="rounded-lg bg-[var(--surface)] border border-[var(--line)] p-2">
+                      <span className="text-[var(--muted)] block">Filiais</span>
+                      <b className="num">{m.uso_atual?.filiais ?? 0} / {m.limite_filiais ?? '∞'}</b>
+                    </div>
+                  </div>
+                )}
+              </div>
+              {m.disponivel && (
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[var(--line)]">
+                  <span className="text-xs text-[var(--muted)]">Origem: <b>{m.origem}</b> · Plano: <b>{m.plano_vinculado}</b></span>
+                  {isPlatformAdmin ? (
+                    <div className="flex flex-wrap gap-2">
+                      <Button size="sm" variant="secondary" onClick={() => setLimitForm({ ...m })}>Limites e Plano</Button>
+                      <Button size="sm" variant={m.ativo ? 'danger' : 'primary'} loading={toggle.isPending} onClick={() => handleToggle(m)}>
+                        {m.ativo ? 'Desativar módulo' : 'Ativar módulo'}
+                      </Button>
+                    </div>
+                  ) : (
+                    <span className="text-[11px] font-semibold text-[var(--muted)]">Gerenciado pela plataforma Freedom</span>
+                  )}
+                </div>
+              )}
+            </div>
+          ))}
+        </div>
+      </Panel>
+
+      {hasPendingClosures && (
+        <Panel title="Pendências administrativas preservadas (Freedom Rent)" pad={false}>
+          <div className="px-5 py-3 text-xs text-[var(--ink-2)] border-b border-[var(--line)]">
+            Contratos ativos e obrigações financeiras preservados mesmo em caso de suspensão/desativação do módulo para tratamento administrativo:
+          </div>
+          <div className="overflow-x-auto">
+            <table className="tbl">
+              <thead><tr><th>Contrato</th><th>Cliente</th><th>Veículo</th><th>Vencimento</th><th>Status</th></tr></thead>
+              <tbody>
+                {(pendingData.contratos_pendentes || []).slice(0, 10).map((c) => (
+                  <tr key={c.id}>
+                    <td className="font-semibold">{c.codigo}</td>
+                    <td>{c.client?.nome || '—'}</td>
+                    <td className="num">{c.vehicle?.placa || '—'}</td>
+                    <td className="num">{c.data_fim_prevista ? new Date(c.data_fim_prevista).toLocaleDateString('pt-BR') : '—'}</td>
+                    <td><StatusPill status={c.status} /></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </Panel>
+      )}
+
+      <Panel title="Histórico de Alterações dos Módulos" pad={false}>
+        <div className="overflow-x-auto">
+          <table className="tbl">
+            <thead><tr><th>Data</th><th>Módulo</th><th>Ação</th><th>Usuário</th><th>Motivo / Detalhes</th></tr></thead>
+            <tbody>
+              {(histQ.data || []).length === 0 ? (
+                <tr><td colSpan={5} className="text-center text-sm text-[var(--muted)] py-8">Nenhuma alteração registrada ainda.</td></tr>
+              ) : (histQ.data || []).map((h) => (
+                <tr key={h.id}>
+                  <td className="num whitespace-nowrap">{new Date(h.created_date).toLocaleString('pt-BR')}</td>
+                  <td className="font-semibold">{h.module_code}</td>
+                  <td><StatusPill status={h.acao === 'ATIVAR' ? 'ATIVO' : h.acao === 'DESATIVAR' ? 'CANCELADO' : 'ENVIADA'} label={h.acao} /></td>
+                  <td>{h.user_email || 'Sistema'}</td>
+                  <td className="text-xs text-[var(--ink-2)]">{h.motivo || '—'}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </Panel>
+
+      {limitForm && (
+        <Modal
+          open
+          onClose={() => setLimitForm(null)}
+          title={`Limites e Plano — ${limitForm.codigo}`}
+          footer={(
+            <>
+              <Button variant="secondary" onClick={() => setLimitForm(null)}>Cancelar</Button>
+              <Button loading={saveLimits.isPending} onClick={() => saveLimits.mutate({
+                code: limitForm.codigo,
+                body: {
+                  origem: limitForm.origem,
+                  plano_vinculado: limitForm.plano_vinculado,
+                  limite_veiculos: limitForm.limite_veiculos,
+                  limite_usuarios: limitForm.limite_usuarios,
+                  limite_filiais: limitForm.limite_filiais,
+                  motivo: limitForm.motivo || 'Ajuste de limites comerciais',
+                },
+              })}>Salvar limites</Button>
+            </>
+          )}
+        >
+          <div className="grid sm:grid-cols-2 gap-3">
+            <Field label="Origem da liberação">
+              <Select value={limitForm.origem || 'ADICIONAL'} onChange={(e) => setLimitForm({ ...limitForm, origem: e.target.value })}>
+                <option value="PLANO">Incluso no Plano</option>
+                <option value="ADICIONAL">Módulo Adicional</option>
+                <option value="TRIAL">Período Trial</option>
+                <option value="CORTESIA">Cortesia</option>
+              </Select>
+            </Field>
+            <Field label="Plano vinculado">
+              <Select value={limitForm.plano_vinculado || 'PRO'} onChange={(e) => setLimitForm({ ...limitForm, plano_vinculado: e.target.value })}>
+                <option value="TRIAL">TRIAL</option>
+                <option value="ESSENCIAL">ESSENCIAL</option>
+                <option value="PRO">PRO</option>
+                <option value="ENTERPRISE">ENTERPRISE</option>
+              </Select>
+            </Field>
+            <Field label="Limite de veículos"><Input type="number" value={limitForm.limite_veiculos ?? ''} onChange={(e) => setLimitForm({ ...limitForm, limite_veiculos: e.target.value })} placeholder="Sem limite" /></Field>
+            <Field label="Limite de usuários"><Input type="number" value={limitForm.limite_usuarios ?? ''} onChange={(e) => setLimitForm({ ...limitForm, limite_usuarios: e.target.value })} placeholder="Sem limite" /></Field>
+            <Field label="Limite de filiais"><Input type="number" value={limitForm.limite_filiais ?? ''} onChange={(e) => setLimitForm({ ...limitForm, limite_filiais: e.target.value })} placeholder="Sem limite" /></Field>
+            <Field label="Motivo / Observação"><Input value={limitForm.motivo || ''} onChange={(e) => setLimitForm({ ...limitForm, motivo: e.target.value })} placeholder="Ex.: Upgrade frota" /></Field>
+          </div>
+        </Modal>
+      )}
+
+      {deactivateConfirm && (
+        <Modal
+          open
+          onClose={() => setDeactivateConfirm(null)}
+          title="Contratos ativos encontrados"
+          description={`Existem ${deactivateConfirm.uso_atual?.contratos_ativos || 0} locação(ões)/contrato(s) ativo(s) neste módulo.`}
+          footer={(
+            <>
+              <Button variant="secondary" onClick={() => setDeactivateConfirm(null)}>Manter ativo</Button>
+              <Button variant="danger" loading={toggle.isPending} onClick={() => toggle.mutate({
+                code: deactivateConfirm.codigo,
+                body: { ativo: false, confirmar_com_contratos_ativos: true, motivo: deactivateConfirm.motivo || 'Desativação administrativa com contratos ativos preservados' },
+              })}>Confirmar desativação (preservar dados)</Button>
+            </>
+          )}
+        >
+          <p className="text-sm text-[var(--ink-2)]">
+            Ao desativar agora, nenhum veículo, contrato ou lançamento financeiro será excluído. Os menus e rotas do Freedom Rent ficarão bloqueados até nova ativação e o módulo será marcado com pendência administrativa de encerramento.
+          </p>
+        </Modal>
+      )}
+    </div>
+  );
+}
 function UsersTab() {
   const q = useBizQuery('/members');
   const [f, setF] = useState({ email: '', papel: 'FINANCEIRO' });
@@ -1014,13 +1265,15 @@ function UsersTab() {
   return (
     <div className="grid xl:grid-cols-[1fr_360px] gap-5 items-start">
       <Panel title="Quem acessa esta empresa" pad={false}>
-        <table className="tbl"><thead><tr><th>Usuário</th><th>Papel</th><th>Situação</th></tr></thead>
-          <tbody>{q.data.map((m) => (
-            <tr key={m.id}><td className="font-semibold">{m.email}</td>
-              <td><Select value={m.papel} onChange={(e) => upd.mutate({ id: m.id, papel: e.target.value })} className="h-9 w-[180px]">{PAPEIS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</Select></td>
-              <td><button onClick={() => upd.mutate({ id: m.id, ativo: !m.ativo })}><StatusPill status={m.ativo ? 'ATIVO' : 'INATIVO'} /></button></td></tr>
-          ))}</tbody>
-        </table>
+        <div className="overflow-x-auto">
+          <table className="tbl"><thead><tr><th>Usuário</th><th>Papel</th><th>Situação</th></tr></thead>
+            <tbody>{q.data.map((m) => (
+              <tr key={m.id}><td className="font-semibold">{m.email}</td>
+                <td><Select value={m.papel} onChange={(e) => upd.mutate({ id: m.id, papel: e.target.value })} className="h-9 w-[180px]">{PAPEIS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</Select></td>
+                <td><button onClick={() => upd.mutate({ id: m.id, ativo: !m.ativo })}><StatusPill status={m.ativo ? 'ATIVO' : 'INATIVO'} /></button></td></tr>
+            ))}</tbody>
+          </table>
+        </div>
       </Panel>
       <Panel title="Dar acesso">
         <div className="space-y-3">

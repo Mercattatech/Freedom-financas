@@ -1,6 +1,6 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { Plus, Wallet, Link2, Undo2, Ban, Trash2, Send, Receipt, Copy, Barcode, ExternalLink, Share2, Check, Tag, X, FileText, Download, RefreshCw, AlertTriangle, Pencil, Repeat, QrCode, Zap, LayoutDashboard, ChevronUp, ChevronDown, TrendingUp, TrendingDown, Layers, PieChart, Clock, Calendar, SlidersHorizontal } from 'lucide-react';
+import { Plus, Wallet, Link2, Undo2, Ban, Trash2, Send, Receipt, Copy, Barcode, ExternalLink, Share2, Check, Tag, X, FileText, Download, RefreshCw, AlertTriangle, Pencil, Repeat, QrCode, Zap, LayoutDashboard, ChevronUp, ChevronDown, TrendingUp, TrendingDown, Layers, PieChart, Clock, Calendar, SlidersHorizontal, DollarSign } from 'lucide-react';
 import { toast } from 'sonner';
 import { biz } from '../api';
 import { useBiz, useBizQuery, useBizMutation } from '../BizContext';
@@ -914,7 +914,15 @@ export default function Transactions({ tipo }) {
                         )}
                       </td>
                       <td className="text-xs text-[var(--ink-2)] min-w-[140px]">{t.account ? t.account.nome : <span className="text-[var(--warn)] font-semibold">Sem classificação</span>}{t.costCenter && <div className="text-[var(--muted)]">{t.costCenter.nome}</div>}</td>
-                      <td className="r"><Money value={t.valor} /></td>
+                      <td className="r">
+                        <Money value={t.valor} />
+                        {Number(t.valor_usd) > 0 && (
+                          <div className="text-[10.5px] text-emerald-700 dark:text-emerald-400 font-semibold num whitespace-nowrap" title={t.cotacao_data ? `Cotação ref. ${date(t.cotacao_data)}` : undefined}>
+                            US$ {Number(t.valor_usd).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                            {Number(t.cotacao_usd) > 0 ? ` · ${Number(t.cotacao_usd).toLocaleString('pt-BR', { minimumFractionDigits: 4, maximumFractionDigits: 4 })}` : ''}
+                          </div>
+                        )}
+                      </td>
                       <td className="r"><Money value={['PAGO', 'CANCELADO'].includes(t.status) ? 0 : t.saldo} /></td>
                       <td>
                         <StatusPill status={t.situacao} />
@@ -1069,23 +1077,84 @@ export function TransactionForm({ tipo, initial, onClose, onDelete, presetContra
   const L = useLookups();
   const isNew = !initial.id;
   const [f, setF] = useState({
-    descricao: initial.descricao || '', valor: initial.valor ?? '', vencimento: ymd(initial.vencimento) || todayYmd(),
+    descricao: initial.descricao || '', valor: initial.valor ?? '',
+    valor_usd: initial.valor_usd ?? '', cotacao_usd: initial.cotacao_usd ?? '', cotacao_data: initial.cotacao_data ? ymd(initial.cotacao_data) : '',
+    vencimento: ymd(initial.vencimento) || todayYmd(),
     competencia: initial.competencia ? ymd(initial.competencia).slice(0, 7) : '', client_id: initial.client_id || initial.client?.id || '', supplier_id: initial.supplier_id || initial.supplier?.id || '',
     contract_id: initial.contract_id || initial.contract?.id || presetContractId || '', account_id: initial.account_id || initial.account?.id || '', cost_center_id: initial.cost_center_id || initial.costCenter?.id || '',
     bank_account_id: initial.bank_account_id || initial.bankAccount?.id || '', forma_pagamento: initial.forma_pagamento || '', documento: initial.documento || '', observacoes: initial.observacoes || '',
     modo: 'UNICA', periodicidade: 'MENSAL', n: 12, pago: false, cobrar_asaas: false, aplicar_proximas: false,
     data_pagamento: initial.data_pagamento ? ymd(initial.data_pagamento) : todayYmd(), valor_pago: initial.valor_pago ?? '', baixar_agora: false,
   });
+  const [fxLoading, setFxLoading] = useState(false);
+  const [fxFonte, setFxFonte] = useState('');
   const jaPago = !isNew && initial.status === 'PAGO';
   const emSerie = !isNew && (initial.grupo_parcelas || initial.recorrente);
   const set = (k) => (e) => setF({ ...f, [k]: e?.target ? (e.target.type === 'checkbox' ? e.target.checked : e.target.value) : e });
+
+  const buscarCambio = async (dataRef, usdVal = f.valor_usd, force = false) => {
+    const dt = dataRef || (f.baixar_agora || jaPago ? f.data_pagamento : f.vencimento) || todayYmd();
+    setFxLoading(true);
+    try {
+      const fx = await biz('/fx/usd', { query: { data: dt, ...(force ? { force: '1' } : {}) } });
+      if (fx?.cotacao) {
+        const rate = Number(fx.cotacao);
+        const usdNum = Number(usdVal);
+        setFxFonte(fx.fonte || 'Banco Central (PTAX)');
+        setF((prev) => ({
+          ...prev,
+          cotacao_usd: rate,
+          cotacao_data: fx.data_cotacao || dt,
+          ...(usdNum > 0 ? { valor: Number((usdNum * rate).toFixed(2)) } : {}),
+        }));
+      }
+    } catch (e) {
+      toast.error(e.message || 'Não foi possível buscar a cotação do dólar.');
+    } finally {
+      setFxLoading(false);
+    }
+  };
+
+  const onChangeUsd = (v) => {
+    setF((prev) => {
+      const next = { ...prev, valor_usd: v };
+      const usdNum = Number(v);
+      const rate = Number(prev.cotacao_usd);
+      if (usdNum > 0 && rate > 0) next.valor = Number((usdNum * rate).toFixed(2));
+      return next;
+    });
+    if (Number(v) > 0 && !(Number(f.cotacao_usd) > 0) && !fxLoading) {
+      buscarCambio(f.baixar_agora || jaPago ? f.data_pagamento : f.vencimento, v);
+    }
+  };
+
+  const onChangeCotacao = (v) => {
+    setF((prev) => {
+      const next = { ...prev, cotacao_usd: v };
+      const usdNum = Number(prev.valor_usd);
+      const rate = Number(v);
+      if (usdNum > 0 && rate > 0) next.valor = Number((usdNum * rate).toFixed(2));
+      return next;
+    });
+  };
   const accounts = useMemo(() => L.accounts.filter((a) => a.natureza === tipo), [L.accounts, tipo]);
   const grouped = useMemo(() => Object.entries(accounts.reduce((acc, a) => { (acc[a.grupo_dre] ||= []).push(a); return acc; }, {})), [accounts]);
   const save = useBizMutation(async (body) => {
     if (isNew) return biz('/transactions', { method: 'POST', body });
     const upd = await biz(`/transactions/${initial.id}`, { method: 'PUT', body });
     if (f.baixar_agora && !jaPago) {
-      return biz(`/transactions/${initial.id}/pay`, { method: 'POST', body: { data_pagamento: f.data_pagamento, bank_account_id: f.bank_account_id || undefined } });
+      return biz(`/transactions/${initial.id}/pay`, {
+        method: 'POST',
+        body: {
+          data_pagamento: f.data_pagamento,
+          bank_account_id: f.bank_account_id || undefined,
+          ...(receita && Number(f.valor_usd) > 0 ? {
+            recalcular_cambio: true,
+            cotacao_usd: Number(f.cotacao_usd) > 0 ? Number(f.cotacao_usd) : undefined,
+            cotacao_data: f.cotacao_data || undefined,
+          } : {}),
+        },
+      });
     }
     return upd;
   }, {
@@ -1098,6 +1167,11 @@ export function TransactionForm({ tipo, initial, onClose, onDelete, presetContra
       client_id: receita ? f.client_id || null : null, supplier_id: !receita ? f.supplier_id || null : null, contract_id: f.contract_id || null,
       account_id: f.account_id || null, cost_center_id: f.cost_center_id || null, forma_pagamento: f.forma_pagamento || null,
       documento: f.documento || null, observacoes: f.observacoes || null,
+      ...(receita ? {
+        valor_usd: f.valor_usd !== '' && f.valor_usd !== null && Number(f.valor_usd) > 0 ? Number(f.valor_usd) : null,
+        cotacao_usd: f.valor_usd !== '' && Number(f.valor_usd) > 0 && Number(f.cotacao_usd) > 0 ? Number(f.cotacao_usd) : null,
+        cotacao_data: f.valor_usd !== '' && Number(f.valor_usd) > 0 && f.cotacao_data ? f.cotacao_data : null,
+      } : {}),
     };
     if (isNew) {
       if (f.modo === 'PARCELAS') body.parcelas = Number(f.n);
@@ -1138,8 +1212,48 @@ export function TransactionForm({ tipo, initial, onClose, onDelete, presetContra
           </div>
         )}
         <Field label="Descrição" className="sm:col-span-2"><Input required value={f.descricao} onChange={set('descricao')} placeholder={receita ? 'Mensalidade outubro — Locadora Alfa' : 'Edição de vídeos — freelancer'} /></Field>
-        <Field label={f.modo === 'PARCELAS' ? 'Valor total' : 'Valor'}><MoneyInput required value={f.valor} onChange={set('valor')} /></Field>
+        <Field label={f.modo === 'PARCELAS' ? 'Valor total (R$)' : 'Valor (R$)'}><MoneyInput required value={f.valor} onChange={set('valor')} /></Field>
         <Field label={f.modo === 'UNICA' ? 'Vencimento' : '1º vencimento'}><Input type="date" required value={f.vencimento} onChange={set('vencimento')} /></Field>
+        {receita && (
+          <div className="sm:col-span-2 rounded-xl border border-emerald-500/25 bg-emerald-50/40 dark:bg-emerald-950/20 p-3 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs font-bold text-emerald-800 dark:text-emerald-300 flex items-center gap-1.5">
+                <DollarSign className="w-4 h-4" /> Valor em Dólar (US$) — opcional
+              </span>
+              <button
+                type="button"
+                onClick={() => buscarCambio(f.baixar_agora || jaPago ? f.data_pagamento : f.vencimento, f.valor_usd, true)}
+                disabled={fxLoading}
+                className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300 hover:underline disabled:opacity-50"
+              >
+                <RefreshCw className={cx('w-3 h-3', fxLoading && 'animate-spin')} />
+                {fxLoading ? 'Consultando câmbio…' : 'Atualizar câmbio'}
+              </button>
+            </div>
+            <div className="grid sm:grid-cols-2 gap-3">
+              <Field label="Valor em Dólar (US$)">
+                <MoneyInput value={f.valor_usd} onChange={onChangeUsd} placeholder="Ex.: 1000.00" />
+              </Field>
+              <Field label="Câmbio USD/BRL (R$ por US$ 1)">
+                <Input
+                  type="number"
+                  step="0.0001"
+                  inputMode="decimal"
+                  className="num"
+                  value={f.cotacao_usd}
+                  onChange={(e) => onChangeCotacao(e.target.value === '' ? '' : Number(e.target.value))}
+                  placeholder="Buscado automaticamente"
+                />
+              </Field>
+            </div>
+            <p className="text-[11px] text-[var(--muted)] leading-snug">
+              {Number(f.cotacao_usd) > 0 && f.cotacao_data
+                ? <>Cotação {fxFonte || 'Banco Central (PTAX)'} (ref. <b>{date(f.cotacao_data)}</b>). </>
+                : <>Informe o valor em dólar para converter automaticamente pela cotação oficial do Banco Central (PTAX). </>}
+              Ao dar baixa/fechar a conta, o valor em <b>R$</b> é recalculado automaticamente pelo câmbio do dia do fechamento.
+            </p>
+          </div>
+        )}
         {receita ? (
           <Field label="Cliente"><Select value={f.client_id} onChange={set('client_id')}><option value="">Sem cliente</option>{L.clients.map((c) => <option key={c.id} value={c.id}>{c.nome_fantasia || c.nome}</option>)}</Select></Field>
         ) : (
@@ -1281,17 +1395,141 @@ export function TransactionForm({ tipo, initial, onClose, onDelete, presetContra
 function PayModal({ t, onClose }) {
   const L = useLookups();
   const receita = t.tipo === 'RECEITA';
-  const [f, setF] = useState({ valor: t.saldo, data_pagamento: todayYmd(), juros_multa: Number(t.juros_multa) || 0, desconto: Number(t.desconto) || 0, bank_account_id: t.bank_account_id || '' });
+  const hasUsd = receita && Number(t.valor_usd) > 0;
+  const [f, setF] = useState({
+    valor: t.saldo,
+    data_pagamento: todayYmd(),
+    juros_multa: Number(t.juros_multa) || 0,
+    desconto: Number(t.desconto) || 0,
+    bank_account_id: t.bank_account_id || '',
+    recalcular_cambio: hasUsd,
+    cotacao_usd: t.cotacao_usd ?? '',
+    cotacao_data: t.cotacao_data ? ymd(t.cotacao_data) : '',
+  });
+  const [fxLoading, setFxLoading] = useState(false);
+  const [fxFonte, setFxFonte] = useState('');
+
+  const recalcularComCambio = (rate, juros = f.juros_multa, desc = f.desconto) => {
+    const baseBrl = hasUsd && Number(rate) > 0 ? Number((Number(t.valor_usd) * Number(rate)).toFixed(2)) : Number(t.valor);
+    return Number((baseBrl + Number(juros || 0) - Number(desc || 0) - Number(t.valor_pago || 0)).toFixed(2));
+  };
+
+  const fetchRateForClosingDate = async (dateStr, force = false) => {
+    if (!hasUsd) return;
+    setFxLoading(true);
+    try {
+      const fx = await biz('/fx/usd', { query: { data: dateStr || todayYmd(), ...(force ? { force: '1' } : {}) } });
+      if (fx?.cotacao) {
+        const rate = Number(fx.cotacao);
+        setFxFonte(fx.fonte || 'Banco Central (PTAX)');
+        setF((prev) => ({
+          ...prev,
+          cotacao_usd: rate,
+          cotacao_data: fx.data_cotacao || dateStr,
+          ...(prev.recalcular_cambio ? { valor: recalcularComCambio(rate, prev.juros_multa, prev.desconto) } : {}),
+        }));
+      }
+    } catch (e) {
+      toast.error(e.message || 'Falha ao consultar câmbio do dia.');
+    } finally {
+      setFxLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (hasUsd) fetchRateForClosingDate(f.data_pagamento);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hasUsd]);
+
   const pay = useBizMutation((body) => biz(`/transactions/${t.id}/pay`, { method: 'POST', body }), { success: receita ? 'Recebimento registrado' : 'Pagamento registrado', onSuccess: onClose });
-  const total = Number(t.valor) + Number(f.juros_multa || 0) - Number(f.desconto || 0) - Number(t.valor_pago || 0);
+  const baseBrl = hasUsd && f.recalcular_cambio && Number(f.cotacao_usd) > 0
+    ? Number((Number(t.valor_usd) * Number(f.cotacao_usd)).toFixed(2))
+    : Number(t.valor);
+  const total = Number((baseBrl + Number(f.juros_multa || 0) - Number(f.desconto || 0) - Number(t.valor_pago || 0)).toFixed(2));
+
+  const onDateChange = (newDate) => {
+    setF((prev) => ({ ...prev, data_pagamento: newDate }));
+    if (hasUsd && f.recalcular_cambio && newDate) fetchRateForClosingDate(newDate);
+  };
+
+  const onToggleFx = (checked) => {
+    setF((prev) => ({
+      ...prev,
+      recalcular_cambio: checked,
+      valor: checked && Number(prev.cotacao_usd) > 0
+        ? recalcularComCambio(prev.cotacao_usd, prev.juros_multa, prev.desconto)
+        : t.saldo,
+    }));
+  };
+
+  const onManualRateChange = (val) => {
+    const rate = val === '' ? '' : Number(val);
+    setF((prev) => ({
+      ...prev,
+      cotacao_usd: rate,
+      ...(prev.recalcular_cambio && Number(rate) > 0 ? { valor: recalcularComCambio(rate, prev.juros_multa, prev.desconto) } : {}),
+    }));
+  };
+
   return (
     <Modal open onClose={onClose} title={receita ? 'Registrar recebimento' : 'Registrar pagamento'} description={`${t.descricao} — vencimento ${date(t.vencimento)}`}
-      footer={<><Button variant="secondary" onClick={onClose}>Cancelar</Button><Button variant={receita ? 'success' : 'primary'} loading={pay.isPending} onClick={() => pay.mutate({ ...f, valor: Number(f.valor), bank_account_id: f.bank_account_id || undefined })}>{receita ? 'Confirmar recebimento' : 'Confirmar pagamento'}</Button></>}>
+      footer={<><Button variant="secondary" onClick={onClose}>Cancelar</Button><Button variant={receita ? 'success' : 'primary'} loading={pay.isPending} onClick={() => pay.mutate({
+        valor: Number(f.valor),
+        data_pagamento: f.data_pagamento,
+        juros_multa: Number(f.juros_multa || 0),
+        desconto: Number(f.desconto || 0),
+        bank_account_id: f.bank_account_id || undefined,
+        ...(hasUsd ? {
+          recalcular_cambio: f.recalcular_cambio,
+          cotacao_usd: Number(f.cotacao_usd) > 0 ? Number(f.cotacao_usd) : undefined,
+          cotacao_data: f.cotacao_data || undefined,
+          parcial: Number(f.valor) < total - 0.009,
+        } : {}),
+      })}>{receita ? 'Confirmar recebimento' : 'Confirmar pagamento'}</Button></>}>
       <div className="grid grid-cols-2 gap-4">
-        <Field label="Juros e multa"><MoneyInput value={f.juros_multa} onChange={(v) => setF({ ...f, juros_multa: v, valor: Number(t.valor) + Number(v || 0) - Number(f.desconto || 0) - Number(t.valor_pago || 0) })} /></Field>
-        <Field label="Desconto"><MoneyInput value={f.desconto} onChange={(v) => setF({ ...f, desconto: v, valor: Number(t.valor) + Number(f.juros_multa || 0) - Number(v || 0) - Number(t.valor_pago || 0) })} /></Field>
+        {hasUsd && (
+          <div className="col-span-2 rounded-xl border border-emerald-500/30 bg-emerald-50/50 dark:bg-emerald-950/25 p-3 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs font-bold text-emerald-800 dark:text-emerald-300 flex items-center gap-1.5">
+                <DollarSign className="w-4 h-4" /> Conversão automática (Dólar → Real no dia de fechamento)
+              </span>
+              <button
+                type="button"
+                onClick={() => fetchRateForClosingDate(f.data_pagamento, true)}
+                disabled={fxLoading}
+                className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300 hover:underline disabled:opacity-50"
+              >
+                <RefreshCw className={cx('w-3 h-3', fxLoading && 'animate-spin')} />
+                {fxLoading ? 'Buscando…' : 'Buscar câmbio'}
+              </button>
+            </div>
+            <label className="flex items-center gap-2 text-xs font-medium cursor-pointer text-[var(--ink)]">
+              <input type="checkbox" checked={f.recalcular_cambio} onChange={(e) => onToggleFx(e.target.checked)} className="w-4 h-4 accent-emerald-600" />
+              Converter US$ {Number(t.valor_usd).toLocaleString('pt-BR', { minimumFractionDigits: 2 })} automaticamente pelo câmbio do dia
+            </label>
+            <div className="grid grid-cols-2 gap-3 items-end">
+              <Field label="Câmbio do dia (R$ / US$)">
+                <Input
+                  type="number"
+                  step="0.0001"
+                  inputMode="decimal"
+                  className="num"
+                  value={f.cotacao_usd}
+                  onChange={(e) => onManualRateChange(e.target.value)}
+                  disabled={!f.recalcular_cambio}
+                />
+              </Field>
+              <div className="text-[11px] text-[var(--muted)] pb-1">
+                {f.cotacao_data && <div>Ref.: <b>{date(f.cotacao_data)}</b> ({fxFonte || 'Banco Central (PTAX)'})</div>}
+                <div>Valor convertido: <b className="text-emerald-700 dark:text-emerald-300">{money(baseBrl)}</b></div>
+              </div>
+            </div>
+          </div>
+        )}
+        <Field label="Juros e multa"><MoneyInput value={f.juros_multa} onChange={(v) => setF({ ...f, juros_multa: v, valor: Number((baseBrl + Number(v || 0) - Number(f.desconto || 0) - Number(t.valor_pago || 0)).toFixed(2)) })} /></Field>
+        <Field label="Desconto"><MoneyInput value={f.desconto} onChange={(v) => setF({ ...f, desconto: v, valor: Number((baseBrl + Number(f.juros_multa || 0) - Number(v || 0) - Number(t.valor_pago || 0)).toFixed(2)) })} /></Field>
         <Field label="Valor desta baixa" hint={Number(f.valor) < total - 0.009 ? 'Baixa parcial: o restante continua em aberto' : `Quita o lançamento (${money(total)})`}><MoneyInput value={f.valor} onChange={(v) => setF({ ...f, valor: v })} /></Field>
-        <Field label="Data"><Input type="date" value={f.data_pagamento} onChange={(e) => setF({ ...f, data_pagamento: e.target.value })} /></Field>
+        <Field label="Data (fechamento)"><Input type="date" value={f.data_pagamento} onChange={(e) => onDateChange(e.target.value)} /></Field>
         <Field label="Conta financeira" className="col-span-2"><Select value={f.bank_account_id} onChange={(e) => setF({ ...f, bank_account_id: e.target.value })}><option value="">Selecione…</option>{L.banks.map((b) => <option key={b.id} value={b.id}>{b.nome}</option>)}</Select></Field>
       </div>
       {t.asaas_payment_id && receita && <p className="text-xs text-[var(--muted)] mt-3">Esta cobrança está no Asaas. Ao confirmar, avisamos o Asaas que ela foi recebida por fora para o cliente não ser cobrado de novo.</p>}

@@ -13,6 +13,7 @@ const CHART = [
   ['1.2.02', 'Juros e multas recebidos', 'RECEITA', 'RECEITAS_FINANCEIRAS'],
   ['1.3.01', 'Reembolso de mídia (repasse do cliente)', 'RECEITA', 'NAO_OPERACIONAL'],
   ['1.3.02', 'Aporte de sócios / empréstimos', 'RECEITA', 'NAO_OPERACIONAL'],
+  ['1.3.03', 'Cauções de locação recebidas (Passivo circulante)', 'RECEITA', 'NAO_OPERACIONAL'],
   // Deduções
   ['2.1.01', 'Simples Nacional (DAS)', 'DESPESA', 'DEDUCOES'],
   ['2.1.02', 'ISS', 'DESPESA', 'DEDUCOES'],
@@ -50,6 +51,7 @@ const CHART = [
   ['9.1.02', 'Distribuição de lucros', 'DESPESA', 'NAO_OPERACIONAL'],
   ['9.1.03', 'Investimentos (equipamentos, CAPEX)', 'DESPESA', 'NAO_OPERACIONAL'],
   ['9.1.04', 'Amortização de empréstimos', 'DESPESA', 'NAO_OPERACIONAL'],
+  ['9.1.05', 'Devolução / baixa de cauções de locação (Passivo circulante)', 'DESPESA', 'NAO_OPERACIONAL'],
 ];
 
 const COST_CENTERS = [
@@ -87,6 +89,23 @@ const DEFAULT_ACCOUNTS = {
   RECEITA_PRODUTO: '1.1.05',
   CUSTO_PRODUTO: '3.1.04',
   TARIFA: '7.1.01',
+  CAUCAO_PASSIVO: '1.3.03',
+  CAUCAO_DEVOLUCAO: '9.1.05',
 };
 
-module.exports = { seedCompany, CHART, COST_CENTERS, DEFAULT_ACCOUNTS, DESDE_SEMPRE };
+// Garante contas de passivo para cauções em empresas existentes
+async function ensureRentChartAccounts(dbClient, companyId) {
+  const defs = CHART.filter(([cod]) => ['1.3.03', '9.1.05'].includes(cod));
+  const out = {};
+  for (const [codigo, nome, natureza, grupo_dre] of defs) {
+    const acc = await dbClient.bizChartAccount.upsert({
+      where: { company_id_codigo: { company_id: companyId, codigo } },
+      create: { company_id: companyId, codigo, nome, natureza, grupo_dre, sistema: true },
+      update: { grupo_dre: 'NAO_OPERACIONAL' },
+    });
+    out[codigo] = acc;
+  }
+  return out;
+}
+
+module.exports = { seedCompany, ensureRentChartAccounts, CHART, COST_CENTERS, DEFAULT_ACCOUNTS, DESDE_SEMPRE };

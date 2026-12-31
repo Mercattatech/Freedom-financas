@@ -4,6 +4,7 @@ import * as Dialog from '@radix-ui/react-dialog';
 import { X, Loader2, ChevronLeft, ChevronRight, CheckCircle2, Clock, AlertTriangle, MinusCircle, CircleDot, HelpCircle } from 'lucide-react';
 import { twMerge } from 'tailwind-merge';
 import { money, pct, monthLong, shiftYm } from '../format';
+import { tStatusMeta } from '../rent/statusDictionary';
 
 // twMerge resolve conflitos (ex.: w-full do input × w-[150px] da página)
 const cx = (...a) => twMerge(a.filter(Boolean).join(' '));
@@ -81,14 +82,14 @@ export function PageHeader({ title, subtitle, actions, children }) {
 
 export function Panel({ title, action, children, className, pad = true }) {
   return (
-    <section className={cx('rounded-xl border border-[var(--line)] bg-[var(--surface)]', className)}>
+    <section className={cx('min-w-0 rounded-xl border border-[var(--line)] bg-[var(--surface)]', className)}>
       {(title || action) && (
-        <header className="flex items-center justify-between gap-3 px-5 pt-4 pb-2">
+        <header className="flex flex-wrap items-center justify-between gap-3 px-5 pt-4 pb-2">
           {title && <h2 className="text-[15px] font-bold">{title}</h2>}
           {action}
         </header>
       )}
-      <div className={pad ? 'px-5 pb-5 pt-1' : ''}>{children}</div>
+      <div className={pad ? 'px-5 pb-5 pt-1 min-w-0' : 'min-w-0'}>{children}</div>
     </section>
   );
 }
@@ -111,8 +112,9 @@ const TONE = {
   result: 'bg-[var(--result-soft)] text-[var(--result)]', neutral: 'bg-[var(--line-2)] text-[var(--ink-2)]', muted: 'bg-[var(--line-2)] text-[var(--muted)]',
 };
 export function StatusPill({ status, label }) {
-  const [l, tone, Icon] = STATUS[status] || [label || status, 'neutral', CircleDot];
-  return <span className={cx('inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-semibold whitespace-nowrap', TONE[tone])}><Icon className="w-3.5 h-3.5" />{label || l}</span>;
+  const [fallbackLabel, fallbackTone] = tStatusMeta(status, label);
+  const [l, tone, Icon] = STATUS[status] || [fallbackLabel, fallbackTone || 'neutral', CircleDot];
+  return <span className={cx('inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-semibold whitespace-nowrap', TONE[tone])}><Icon className="w-3.5 h-3.5 shrink-0" />{label || l}</span>;
 }
 
 export function Empty({ icon: Icon, title, text, action }) {
@@ -440,7 +442,7 @@ export function useDebounced(value, ms = 300) {
 }
 
 export function SearchInput({ value, onChange, placeholder = 'Buscar…', className }) {
-  return <Input type="search" value={value} onChange={(e) => onChange(e.target.value)} placeholder={placeholder} className={cx('w-full sm:w-64', className)} />;
+  return <Input type="search" value={value} onChange={(e) => onChange(e.target.value)} placeholder={placeholder} className={cx('w-full sm:w-64 min-w-[180px]', className)} />;
 }
 
 export function ConfirmButton({ onConfirm, children, message = 'Tem certeza?', ...p }) {

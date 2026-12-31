@@ -35,6 +35,8 @@ async function contextFromApiKey(raw) {
     email: member.email,
     // Chave somente leitura rebaixa o papel para LEITURA
     papel: key.escopo === 'LEITURA' ? 'LEITURA' : member.papel,
+    branchId: member.branch_id || null,
+    isPlatformAdmin: false,
     origem: 'MCP',
     apiKeyId: key.id,
   };
@@ -86,10 +88,19 @@ const requireCompany = async (req, res, next) => {
     });
 
     let papel = member?.ativo ? member.papel : null;
-    if (!papel && user.role === 'admin') papel = 'ADMIN'; // suporte da plataforma
+    const isPlatformAdmin = ['admin', 'owner'].includes(user?.role);
+    if (!papel && isPlatformAdmin) papel = 'ADMIN'; // suporte da plataforma
     if (!papel) throw new HttpError(403, 'Você não tem acesso a esta empresa');
 
-    req.ctx = { companyId: String(companyId), userId: user.id, email: user.email, papel, origem: 'APP' };
+    req.ctx = {
+      companyId: String(companyId),
+      userId: user.id,
+      email: user.email,
+      papel,
+      branchId: member?.branch_id || null,
+      isPlatformAdmin,
+      origem: 'APP',
+    };
     next();
   } catch (e) {
     next(e);
@@ -101,4 +112,16 @@ const requirePerm = (perm) => (req, res, next) => {
   next();
 };
 
-module.exports = { requireUser, requireCompany, requirePerm, contextFromApiKey, API_KEY_PREFIX };
+const requirePlatformAdmin = (req, res, next) => {
+  if (!req.ctx || req.ctx.isPlatformAdmin !== true) {
+    return next(
+      new HttpError(
+        403,
+        'Somente o administrador autorizado da plataforma Mercatta Freedom pode conceder, revogar ou alterar limites de módulos comerciais.',
+      ),
+    );
+  }
+  next();
+};
+
+module.exports = { requireUser, requireCompany, requirePerm, requirePlatformAdmin, contextFromApiKey, API_KEY_PREFIX };

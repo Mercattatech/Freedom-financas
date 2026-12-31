@@ -1,12 +1,12 @@
 // Contas a pagar e a receber (lançamentos), baixas, parcelamento e cobrança via Asaas
 const crypto = require('crypto');
 const prisma = require('../db');
-const { num, round2, splitInstallments, sum } = require('../lib/money');
-const { toDate, startOfMonth, addMonths, addDays, today, ym } = require('../lib/dates');
+const { num, round2, round4, splitInstallments, sum } = require('../lib/money');
+const { toDate, startOfMonth, addMonths, addDays, today, ym, ymd } = require('../lib/dates');
 const { notFound, badRequest } = require('../lib/errors');
 const { audit } = require('../lib/audit');
 const { AsaasClient } = require('./asaas');
-const { nextJanFirst } = require('../lib/indices');
+const { nextJanFirst, getUsdBrlRate } = require('../lib/indices');
 
 const INCLUDE = {
   client: { select: { id: true, nome: true, nome_fantasia: true } },
@@ -95,7 +95,7 @@ async function get(ctx, id) {
   return decorate(t);
 }
 
-const FIELDS = ['descricao', 'valor', 'vencimento', 'competencia', 'forma_pagamento', 'documento', 'client_id', 'supplier_id',
+const FIELDS = ['descricao', 'valor', 'valor_usd', 'cotacao_usd', 'cotacao_data', 'vencimento', 'competencia', 'forma_pagamento', 'documento', 'client_id', 'supplier_id',
   'contract_id', 'account_id', 'cost_center_id', 'bank_account_id', 'observacoes', 'anexo_url', 'juros_multa', 'desconto',
   'data_pagamento', 'valor_pago'];
 
@@ -143,7 +143,29 @@ async function create(ctx, data) {
   }
 
   if (!data.descricao) throw badRequest('Informe a descrição');
-  const valor = round2(data.valor);
+  const valorUsdInput = tipo === 'RECEITA' && num(data.valor_usd) > 0 ? round2(data.valor_usd) : null;
+  let cotacaoUsd = null;
+  let cotacaoData = null;
+  let valor = round2(data.valor);
+
+  if (valorUsdInput) {
+    if (num(data.cotacao_usd) > 0) {
+      cotacaoUsd = round4(data.cotacao_usd);
+      cotacaoData = toDate(data.cotacao_data) || toDate(data.data_pagamento || data.vencimento) || today();
+    } else {
+      try {
+        const fx = await getUsdBrlRate(data.data_pagamento || data.vencimento);
+        cotacaoUsd = round4(fx.cotacao);
+        cotacaoData = toDate(fx.data_cotacao) || today();
+      } catch (e) {
+        if (!(valor > 0)) throw badRequest(`Informe o câmbio USD/BRL ou o valor em R$: ${e.message}`);
+      }
+    }
+    if (!(valor > 0) && cotacaoUsd > 0) {
+      valor = round2(valorUsdInput * cotacaoUsd);
+    }
+  }
+
   if (!(valor > 0)) throw badRequest('Informe um valor maior que zero');
   const venc = toDate(data.vencimento);
   if (!venc) throw badRequest('Informe o vencimento (AAAA-MM-DD)');
@@ -160,12 +182,13 @@ async function create(ctx, data) {
   const periodicidade = data.periodicidade || 'MENSAL';
   const n = parcelas > 1 ? parcelas : repetir;
   const valores = parcelas > 1 ? splitInstallments(valor, parcelas) : Array(n).fill(valor);
+  const valoresUsd = valorUsdInput ? (parcelas > 1 ? splitInstallments(valorUsdInput, parcelas) : Array(n).fill(valorUsdInput)) : null;
   const grupo = n > 1 ? crypto.randomUUID() : null;
   const competenciaBase = data.competencia ? startOfMonth(data.competencia) : startOfMonth(venc);
 
   const base = {};
   for (const f of FIELDS) if (data[f] !== undefined && data[f] !== '') base[f] = data[f];
-  delete base.valor; delete base.vencimento; delete base.competencia;
+  delete base.valor; delete base.valor_usd; delete base.cotacao_usd; delete base.cotacao_data; delete base.vencimento; delete base.competencia;
 
   const created = [];
   for (let i = 0; i < n; i++) {
@@ -178,6 +201,7 @@ async function create(ctx, data) {
         tipo,
         descricao: parcelas > 1 ? `${data.descricao} (${i + 1}/${parcelas})` : data.descricao,
         valor: valores[i],
+        ...(valoresUsd ? { valor_usd: valoresUsd[i], cotacao_usd: cotacaoUsd, cotacao_data: cotacaoData } : {}),
         vencimento: dueDate,
         competencia: compDate,
         parcela: parcelas > 1 ? i + 1 : (n > 1 ? i + 1 : null),
@@ -191,7 +215,7 @@ async function create(ctx, data) {
     created.push(t);
   }
   await audit(ctx, 'create', tipo === 'RECEITA' ? 'conta_receber' : 'conta_pagar', created[0].id,
-    `${tipo === 'RECEITA' ? 'Conta a receber' : 'Conta a pagar'} "${data.descricao}" — ${n}x — R$ ${valor}${repetir > 1 ? ' (recorrente)' : ''}`);
+    `${tipo === 'RECEITA' ? 'Conta a receber' : 'Conta a pagar'} "${data.descricao}" — ${n}x — R$ ${valor}${valorUsdInput ? ` (US$ ${valorUsdInput})` : ''}${repetir > 1 ? ' (recorrente)' : ''}`);
 
   // Baixa imediata da primeira ocorrência (ex.: despesa paga no ato; as recorrências seguintes ficam em aberto)
   if (data.pago) {
@@ -350,6 +374,36 @@ async function update(ctx, id, data) {
   if (patch.valor !== undefined) patch.valor = round2(patch.valor);
   if (patch.valor_pago !== undefined) patch.valor_pago = round2(patch.valor_pago);
 
+  // Tratamento de Valor em Dólar (US$)
+  if (t.tipo === 'RECEITA' && data.valor_usd !== undefined) {
+    if (data.valor_usd === null || data.valor_usd === '') {
+      patch.valor_usd = null;
+      patch.cotacao_usd = null;
+      patch.cotacao_data = null;
+    } else if (num(data.valor_usd) > 0) {
+      patch.valor_usd = round2(data.valor_usd);
+      if (num(data.cotacao_usd) > 0) {
+        patch.cotacao_usd = round4(data.cotacao_usd);
+        patch.cotacao_data = toDate(data.cotacao_data) || toDate(patch.data_pagamento || t.data_pagamento || patch.vencimento || t.vencimento) || today();
+      } else if (num(t.cotacao_usd) > 0) {
+        patch.cotacao_usd = round4(t.cotacao_usd);
+        patch.cotacao_data = t.cotacao_data || today();
+      } else {
+        try {
+          const fx = await getUsdBrlRate(ymd(patch.data_pagamento || t.data_pagamento || patch.vencimento || t.vencimento));
+          patch.cotacao_usd = round4(fx.cotacao);
+          patch.cotacao_data = toDate(fx.data_cotacao) || today();
+        } catch { /* mantém sem cotação se API falhar */ }
+      }
+      if ((data.valor === undefined || data.valor === '' || !(num(data.valor) > 0)) && patch.cotacao_usd > 0) {
+        patch.valor = round2(patch.valor_usd * patch.cotacao_usd);
+      }
+    }
+  } else {
+    if (patch.cotacao_usd !== undefined && patch.cotacao_usd !== null) patch.cotacao_usd = round4(patch.cotacao_usd);
+    if (patch.cotacao_data) patch.cotacao_data = toDate(patch.cotacao_data);
+  }
+
   // Mantém a cobrança do Asaas em sincronia enquanto estiver em aberto
   if (t.asaas_payment_id && t.status === 'PENDENTE' && (patch.valor !== undefined || patch.vencimento)) {
     const company = await prisma.bizCompany.findUnique({ where: { id: ctx.companyId } });
@@ -361,6 +415,11 @@ async function update(ctx, id, data) {
     const prox = {};
     for (const f of ['descricao', 'account_id', 'cost_center_id', 'client_id', 'supplier_id', 'contract_id', 'forma_pagamento', 'bank_account_id']) if (patch[f] !== undefined) prox[f] = patch[f];
     if (patch.valor !== undefined && t.recorrente) prox.valor = patch.valor;
+    if (t.recorrente && patch.valor_usd !== undefined) {
+      prox.valor_usd = patch.valor_usd;
+      prox.cotacao_usd = patch.cotacao_usd;
+      prox.cotacao_data = patch.cotacao_data;
+    }
     if (Object.keys(prox).length) {
       await prisma.bizTransaction.updateMany({
         where: { company_id: ctx.companyId, grupo_parcelas: t.grupo_parcelas, vencimento: { gt: t.vencimento }, status: 'PENDENTE' },
@@ -379,21 +438,55 @@ async function pay(ctx, id, data = {}) {
   if (t.status === 'PAGO') throw badRequest('Lançamento já está pago');
   const juros = data.juros_multa !== undefined ? round2(data.juros_multa) : num(t.juros_multa);
   const desconto = data.desconto !== undefined ? round2(data.desconto) : num(t.desconto);
-  const devido = round2(num(t.valor) + juros - desconto - num(t.valor_pago));
-  const valorBaixa = data.valor !== undefined ? round2(data.valor) : devido;
+  const dataFechamento = toDate(data.data_pagamento) || today();
+
+  let valorBaseBrl = num(t.valor);
+  let fxPatch = {};
+  let fxLog = '';
+  if (t.tipo === 'RECEITA' && num(t.valor_usd) > 0 && data.recalcular_cambio !== false) {
+    let cotacaoFechamento = null;
+    let dataCotacaoRef = null;
+    if (num(data.cotacao_usd) > 0) {
+      cotacaoFechamento = round4(data.cotacao_usd);
+      dataCotacaoRef = toDate(data.cotacao_data) || dataFechamento;
+    } else {
+      try {
+        const fx = await getUsdBrlRate(ymd(dataFechamento));
+        cotacaoFechamento = round4(fx.cotacao);
+        dataCotacaoRef = toDate(fx.data_cotacao) || dataFechamento;
+      } catch (e) {
+        console.warn('[biz pay fx fallback]', e.message);
+        if (num(t.cotacao_usd) > 0) {
+          cotacaoFechamento = round4(t.cotacao_usd);
+          dataCotacaoRef = t.cotacao_data || dataFechamento;
+        }
+      }
+    }
+    if (cotacaoFechamento && cotacaoFechamento > 0) {
+      valorBaseBrl = round2(num(t.valor_usd) * cotacaoFechamento);
+      fxPatch = { valor: valorBaseBrl, cotacao_usd: cotacaoFechamento, cotacao_data: dataCotacaoRef };
+      fxLog = ` (US$ ${num(t.valor_usd).toFixed(2)} × câmbio ${cotacaoFechamento.toFixed(4)})`;
+    }
+  }
+
+  const devido = round2(valorBaseBrl + juros - desconto - num(t.valor_pago));
+  const valorBaixa = (data.valor !== undefined && !(data.recalcular_cambio === true && !data.parcial))
+    ? round2(data.valor)
+    : devido;
   if (!(valorBaixa > 0)) throw badRequest('Valor da baixa deve ser maior que zero');
   const novoPago = round2(num(t.valor_pago) + valorBaixa);
-  const quitado = novoPago >= round2(num(t.valor) + juros - desconto) - 0.009;
+  const quitado = novoPago >= round2(valorBaseBrl + juros - desconto) - 0.009;
 
   if (data.bank_account_id) await assertRefs(ctx, { bank_account_id: data.bank_account_id });
   const upd = await prisma.bizTransaction.update({
     where: { id },
     data: {
+      ...fxPatch,
       valor_pago: novoPago,
       juros_multa: juros,
       desconto,
       status: quitado ? 'PAGO' : 'PARCIAL',
-      data_pagamento: toDate(data.data_pagamento) || today(),
+      data_pagamento: dataFechamento,
       bank_account_id: data.bank_account_id || t.bank_account_id || null,
       forma_pagamento: data.forma_pagamento || t.forma_pagamento,
     },
@@ -410,7 +503,7 @@ async function pay(ctx, id, data = {}) {
       console.error('[biz] receiveInCash falhou:', e.message);
     }
   }
-  await audit(ctx, 'pay', 'lancamento', id, `Baixa de R$ ${valorBaixa} em "${t.descricao}"${quitado ? ' (quitado)' : ' (parcial)'}`);
+  await audit(ctx, 'pay', 'lancamento', id, `Baixa de R$ ${valorBaixa} em "${t.descricao}"${fxLog}${quitado ? ' (quitado)' : ' (parcial)'}`);
   return decorate(upd);
 }
 

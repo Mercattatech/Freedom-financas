@@ -40,7 +40,8 @@ const STRUCTURE = [
   ['subtotal', 'GERACAO_CAIXA', '= Resultado após não operacionais', ['RECEITA_BRUTA', 'DEDUCOES', 'CUSTOS', 'DESPESAS_PESSOAL', 'DESPESAS_ADMINISTRATIVAS', 'DESPESAS_COMERCIAIS', 'RECEITAS_FINANCEIRAS', 'DESPESAS_FINANCEIRAS', 'IMPOSTOS_LUCRO', 'NAO_OPERACIONAL']],
 ];
 
-const grupoDe = (t) => t.account?.grupo_dre || (t.tipo === 'RECEITA' ? 'RECEITA_BRUTA' : 'DESPESAS_ADMINISTRATIVAS');
+const isDepositTx = (t) => ['CAUCAO', 'DEVOLUCAO_CAUCAO'].includes(t?.rent_categoria);
+const grupoDe = (t) => (isDepositTx(t) ? 'NAO_OPERACIONAL' : (t.account?.grupo_dre || (t.tipo === 'RECEITA' ? 'RECEITA_BRUTA' : 'DESPESAS_ADMINISTRATIVAS')));
 const signed = (t, v) => (t.tipo === 'RECEITA' ? num(v) : -num(v));
 
 async function loadTransactions(ctx, from, to, regime) {
@@ -83,8 +84,12 @@ async function dre(ctx, { from, to, regime = 'competencia' } = {}) {
     if (!meses.includes(mes)) continue;
     const valor = regime === 'caixa' ? t.valor_pago : t.valor;
     const grupo = grupoDe(t);
-    const contaKey = t.account ? t.account.codigo : `SEM_${t.tipo}`;
-    const contaLabel = t.account ? `${t.account.codigo} ${t.account.nome}` : 'Sem classificação';
+    const contaKey = isDepositTx(t)
+      ? (t.rent_categoria === 'CAUCAO' ? 'CAUCAO_PASSIVO' : 'CAUCAO_DEVOLUCAO')
+      : (t.account ? t.account.codigo : `SEM_${t.tipo}`);
+    const contaLabel = isDepositTx(t)
+      ? (t.rent_categoria === 'CAUCAO' ? '1.3.03 Cauções de locação (Passivo circulante)' : '9.1.05 Devolução / compensação de cauções')
+      : (t.account ? `${t.account.codigo} ${t.account.nome}` : 'Sem classificação');
     add(grupo, contaKey, contaLabel, mes, signed(t, valor));
     // Tarifa do gateway (Asaas) vira despesa financeira automaticamente
     if (num(t.taxa) > 0 && t.tipo === 'RECEITA') add('DESPESAS_FINANCEIRAS', 'TARIFA_GATEWAY', 'Tarifas de cobrança (Asaas)', mes, -num(t.taxa));
@@ -110,12 +115,22 @@ async function dre(ctx, { from, to, regime = 'competencia' } = {}) {
     }
   }
   const L = Object.fromEntries(linhas.filter((l) => l.tipo !== 'conta').map((l) => [l.key, l.total]));
+  const depositTxs = rows.filter(isDepositTx);
+  const caucoesRecebidas = round2(depositTxs.filter((t) => t.rent_categoria === 'CAUCAO').reduce((s, t) => s + num(t.valor_pago || t.valor), 0));
+  const caucoesDevolvidasOuAplicadas = round2(depositTxs.filter((t) => t.rent_categoria === 'DEVOLUCAO_CAUCAO').reduce((s, t) => s + num(t.valor_pago || t.valor), 0));
   return {
     periodo: { from: ymd(from), to: ymd(to) },
     regime,
     meses,
     linhas,
     totais: L,
+    caucoes_passivo: {
+      recebidas_periodo: caucoesRecebidas,
+      devolvidas_ou_aplicadas_periodo: caucoesDevolvidasOuAplicadas,
+      saldo_liquido_periodo: round2(caucoesRecebidas - caucoesDevolvidasOuAplicadas),
+      classificacao_contabil: 'PASSIVO_CIRCULANTE_DEPOSITO_TERCEIROS',
+      validacao_contabil: 'Não contabilizado como receita/despesa operacional na DRE; manter validação contábil da empresa.',
+    },
     indicadores: {
       receita_bruta: L.RECEITA_BRUTA,
       receita_liquida: L.RECEITA_LIQUIDA,
@@ -179,7 +194,8 @@ async function contractsMargin(ctx, { from, to, contract_id, client_id } = {}) {
   let receitaSemContrato = 0;
   const receitaSemContratoPorCliente = {};
   for (const t of txs) {
-    const g = t.account?.grupo_dre || (t.tipo === 'RECEITA' ? 'RECEITA_BRUTA' : 'DESPESAS_ADMINISTRATIVAS');
+    if (isDepositTx(t)) continue;
+    const g = grupoDe(t);
     if (g === 'NAO_OPERACIONAL') continue;
     if (t.tipo === 'RECEITA' && g === 'RECEITA_BRUTA') {
       if (t.contract_id) {
@@ -576,7 +592,12 @@ async function dashboard(ctx, { ref } = {}) {
   ]);
 
   const open = await prisma.bizTransaction.findMany({
-    where: { company_id: ctx.companyId, status: { in: ['PENDENTE', 'PARCIAL'] }, vencimento: { lte: addDays(hoje, 30) } },
+    where: {
+      company_id: ctx.companyId,
+      status: { in: ['PENDENTE', 'PARCIAL'] },
+      vencimento: { lte: addDays(hoje, 30) },
+      OR: [{ rent_categoria: null }, { rent_categoria: { notIn: ['CAUCAO', 'DEVOLUCAO_CAUCAO'] } }],
+    },
     select: { tipo: true, valor: true, valor_pago: true, juros_multa: true, desconto: true, vencimento: true },
   });
   const saldoT = (t) => round2(num(t.valor) + num(t.juros_multa) - num(t.desconto) - num(t.valor_pago));
@@ -587,10 +608,16 @@ async function dashboard(ctx, { ref } = {}) {
 
   const pagosMes = await prisma.bizTransaction.findMany({
     where: { company_id: ctx.companyId, data_pagamento: { gte: mes, lte: fimMes }, status: { not: 'CANCELADO' } },
-    select: { tipo: true, valor_pago: true, taxa: true },
+    select: { tipo: true, valor_pago: true, taxa: true, rent_categoria: true },
   });
   const faturado90 = await prisma.bizTransaction.aggregate({
-    where: { company_id: ctx.companyId, tipo: 'RECEITA', status: { not: 'CANCELADO' }, vencimento: { gte: addDays(hoje, -90), lt: hoje } },
+    where: {
+      company_id: ctx.companyId,
+      tipo: 'RECEITA',
+      status: { not: 'CANCELADO' },
+      vencimento: { gte: addDays(hoje, -90), lt: hoje },
+      OR: [{ rent_categoria: null }, { rent_categoria: { notIn: ['CAUCAO', 'DEVOLUCAO_CAUCAO'] } }],
+    },
     _sum: { valor: true },
   });
 
@@ -704,6 +731,7 @@ async function situacaoCobrancas(ctx, { ref, periodo = 'mes', forma_pagamento } 
     company_id: ctx.companyId,
     tipo: 'RECEITA',
     status: { not: 'CANCELADO' },
+    OR: [{ rent_categoria: null }, { rent_categoria: { notIn: ['CAUCAO', 'DEVOLUCAO_CAUCAO'] } }],
     ...dateFilter,
   };
 
@@ -892,7 +920,13 @@ async function clientsRanking(ctx, { limit = 15 } = {}) {
       select: { client_id: true, data_inicio: true, status: true, tipo: true, valor_recorrente: true, periodicidade: true },
     }),
     prisma.bizTransaction.findMany({
-      where: { company_id: ctx.companyId, tipo: 'RECEITA', status: { not: 'CANCELADO' }, client_id: { not: null } },
+      where: {
+        company_id: ctx.companyId,
+        tipo: 'RECEITA',
+        status: { not: 'CANCELADO' },
+        client_id: { not: null },
+        OR: [{ rent_categoria: null }, { rent_categoria: { notIn: ['CAUCAO', 'DEVOLUCAO_CAUCAO'] } }],
+      },
       select: { client_id: true, status: true, valor: true, valor_pago: true, vencimento: true, data_pagamento: true },
     }),
   ]);

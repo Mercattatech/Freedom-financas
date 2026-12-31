@@ -558,7 +558,7 @@ export default function Admin() {
 
   useEffect(() => {
     apiClient.auth.me().then(user => {
-      setIsAdmin(user?.role === 'admin');
+      setIsAdmin(['admin', 'owner'].includes(user?.role));
       setAuthChecked(true);
     }).catch(() => {
       setIsAdmin(false);
