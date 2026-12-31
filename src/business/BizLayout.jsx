@@ -4,17 +4,18 @@ import { Toaster } from 'sonner';
 import { useTheme } from 'next-themes';
 import {
   LayoutDashboard, ArrowDownToLine, ArrowUpFromLine, Users, Truck, Package, FileSignature, Repeat, BarChart3, Clock3,
-  Settings, ChevronsUpDown, Menu, X, Moon, Sun, Home, Plus, PiggyBank,
+  Settings, ChevronsUpDown, Menu, X, Moon, Sun, Home, Plus, PiggyBank, Sparkles,
 } from 'lucide-react';
-import { useBiz } from './BizContext';
+import { useBiz, useBizQuery } from './BizContext';
 import { cx } from './components/ui';
+import CfoChatPanel from './components/CfoChatPanel';
 
 const NAV = [
   [null, [['', 'Visão geral', LayoutDashboard, 'relatorios:read']]],
   ['Financeiro', [['receber', 'Contas a receber', ArrowDownToLine], ['pagar', 'Contas a pagar', ArrowUpFromLine], ['reservas', 'Meta de caixa', PiggyBank, 'relatorios:read']]],
   ['Comercial', [['propostas', 'Propostas', FileSignature], ['contratos', 'Contratos', Repeat], ['clientes', 'Clientes', Users]]],
   ['Operação', [['produtos', 'Produtos e estoque', Package], ['fornecedores', 'Fornecedores', Truck], ['equipe', 'Equipe e horas', Clock3]]],
-  ['Análises', [['relatorios', 'DRE e margens', BarChart3, 'relatorios:read']]],
+  ['Análises', [['relatorios', 'DRE e margens', BarChart3, 'relatorios:read'], ['consultor-ia', 'Consultor CFO IA', Sparkles, 'relatorios:read']]],
 ];
 
 function CompanySwitcher() {
@@ -70,6 +71,44 @@ function SideNav({ onNavigate }) {
   );
 }
 
+function FloatingCfoDrawer() {
+  const [open, setOpen] = useState(false);
+  const loc = useLocation();
+  const { can } = useBiz();
+  const summaryQ = useBizQuery('/ai/cfo/summary', {}, { enabled: open && can('relatorios:read') });
+  const isCfoPage = loc.pathname.startsWith('/empresas/consultor-ia');
+  if (!can('relatorios:read') || isCfoPage) return null;
+
+  return (
+    <div className="biz-noprint">
+      {!open && (
+        <button
+          type="button"
+          onClick={() => setOpen(true)}
+          className="fixed bottom-5 right-5 z-40 inline-flex items-center gap-2 h-11 px-4 rounded-full bg-gradient-to-tr from-indigo-600 to-emerald-500 text-white text-sm font-bold shadow-lg hover:brightness-110 transition"
+          aria-label="Abrir Consultor CFO IA"
+        >
+          <Sparkles className="w-4 h-4" />
+          CFO IA
+        </button>
+      )}
+      {open && (
+        <div className="fixed inset-0 z-50 flex justify-end">
+          <div className="flex-1 bg-black/40" onClick={() => setOpen(false)} />
+          <div className="w-full max-w-[460px] h-full bg-[var(--surface)] border-l border-[var(--line)] shadow-2xl flex flex-col">
+            <CfoChatPanel
+              variant="drawer"
+              openaiConfigurado={summaryQ.data ? summaryQ.data.openai_configurado : true}
+              onOpenFull={() => setOpen(false)}
+              onClose={() => setOpen(false)}
+            />
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
 export default function BizLayout({ children }) {
   const [mobile, setMobile] = useState(false);
   const { theme, setTheme } = useTheme();
@@ -106,6 +145,7 @@ export default function BizLayout({ children }) {
         </div>
       )}
       <main key={loc.pathname} className="px-4 sm:px-6 lg:px-10 py-6 lg:py-8 max-w-[1360px]">{children}</main>
+      <FloatingCfoDrawer />
       <Toaster richColors position="top-right" />
     </div>
   );

@@ -37,9 +37,14 @@ const diasAtraso = (t) => {
 function buildWhere(ctx, q = {}) {
   const where = { company_id: ctx.companyId };
   if (q.tipo) where.tipo = q.tipo;
-  for (const f of ['client_id', 'supplier_id', 'contract_id', 'account_id', 'cost_center_id', 'bank_account_id', 'origem', 'nfse_status', 'asaas_status']) {
+  for (const f of ['client_id', 'supplier_id', 'contract_id', 'bank_account_id', 'origem', 'nfse_status', 'asaas_status']) {
     if (q[f]) where[f] = q[f];
   }
+  if (q.account_id === '__NONE__') where.account_id = null;
+  else if (q.account_id) where.account_id = q.account_id;
+  if (q.cost_center_id === '__NONE__') where.cost_center_id = null;
+  else if (q.cost_center_id) where.cost_center_id = q.cost_center_id;
+  if (q.grupo_dre && q.account_id !== '__NONE__') where.account = { grupo_dre: q.grupo_dre };
   const campoData = q.por === 'competencia' ? 'competencia' : q.por === 'pagamento' ? 'data_pagamento' : 'vencimento';
   if (q.from || q.to) {
     where[campoData] = {};

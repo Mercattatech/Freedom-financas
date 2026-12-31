@@ -450,6 +450,8 @@ export default function Transactions({ tipo }) {
   const [to, setTo] = useState('');
   const [nfseFilter, setNfseFilter] = useState('');
   const [repeticaoFilter, setRepeticaoFilter] = useState('');
+  const [accountFilter, setAccountFilter] = useState(sp.get('account_id') || '');
+  const [costCenterFilter, setCostCenterFilter] = useState(sp.get('cost_center_id') || '');
   const [periodoPreset, setPeriodoPreset] = useState('TODOS');
   const [editing, setEditing] = useState(null);
   const [paying, setPaying] = useState(null);
@@ -469,7 +471,32 @@ export default function Transactions({ tipo }) {
 
   const { can } = useBiz();
   const dq = useDebounced(q);
-  const list = useBizQuery('/transactions', { tipo, situacao, q: dq, from, to, nfse_status: nfseFilter || undefined });
+  const accountsQ = useBizQuery('/accounts', { ativo: true });
+  const costCentersQ = useBizQuery('/cost-centers', { ativo: true });
+  const filteredAccounts = useMemo(
+    () => (accountsQ.data || []).filter((a) => a.natureza === tipo),
+    [accountsQ.data, tipo],
+  );
+  const groupedAccounts = useMemo(
+    () => Object.entries(filteredAccounts.reduce((acc, a) => {
+      const k = a.grupo_dre || 'OUTROS';
+      (acc[k] ||= []).push(a);
+      return acc;
+    }, {})),
+    [filteredAccounts],
+  );
+  const costCentersList = costCentersQ.data || [];
+  const hasActiveFilters = Boolean(accountFilter || costCenterFilter || repeticaoFilter || nfseFilter || from || to || q);
+  const list = useBizQuery('/transactions', {
+    tipo,
+    situacao,
+    q: dq,
+    from,
+    to,
+    nfse_status: nfseFilter || undefined,
+    account_id: accountFilter || undefined,
+    cost_center_id: costCenterFilter || undefined,
+  });
   const write = can('financeiro:write');
 
   const act = useBizMutation(({ id, action, body, method = 'POST' }) => biz(`/transactions/${id}${action ? `/${action}` : ''}`, { method, body }), {
@@ -502,10 +529,47 @@ export default function Transactions({ tipo }) {
   const selectedItems = useMemo(() => filteredItems.filter((t) => selectedIds.includes(t.id)), [filteredItems, selectedIds]);
   const totalSelected = useMemo(() => selectedItems.reduce((acc, t) => acc + (Number(t.saldo ?? t.valor) || 0), 0), [selectedItems]);
 
+  const clearAllFilters = () => {
+    setSelectedIds([]);
+    setQ('');
+    setFrom('');
+    setTo('');
+    setPeriodoPreset('TODOS');
+    setNfseFilter('');
+    setRepeticaoFilter('');
+    setAccountFilter('');
+    setCostCenterFilter('');
+    setSp(situacao ? { situacao } : {});
+  };
+
   const onFilterSituacao = (k) => {
     setSelectedIds([]);
     setSituacao(k);
-    setSp(k ? { situacao: k } : {});
+    const next = {};
+    if (k) next.situacao = k;
+    if (accountFilter) next.account_id = accountFilter;
+    if (costCenterFilter) next.cost_center_id = costCenterFilter;
+    setSp(next);
+  };
+
+  const onFilterAccount = (val) => {
+    setSelectedIds([]);
+    setAccountFilter(val);
+    const next = {};
+    if (situacao) next.situacao = situacao;
+    if (val) next.account_id = val;
+    if (costCenterFilter) next.cost_center_id = costCenterFilter;
+    setSp(next);
+  };
+
+  const onFilterCostCenter = (val) => {
+    setSelectedIds([]);
+    setCostCenterFilter(val);
+    const next = {};
+    if (situacao) next.situacao = situacao;
+    if (accountFilter) next.account_id = accountFilter;
+    if (val) next.cost_center_id = val;
+    setSp(next);
   };
 
   const applyPeriodPreset = (preset) => {
@@ -665,7 +729,41 @@ export default function Transactions({ tipo }) {
             </div>
           )}
 
-          <div className="ml-auto flex items-center gap-2">
+          <div className="ml-auto flex flex-wrap items-center gap-2">
+            <Select
+              value={accountFilter}
+              onChange={(e) => onFilterAccount(e.target.value)}
+              className="w-[210px] h-8 text-xs"
+              aria-label="Filtro de classificação"
+            >
+              <option value="">Classificação: Todas</option>
+              <option value="__NONE__">Sem classificação</option>
+              {groupedAccounts.map(([grupo, contas]) => (
+                <optgroup key={grupo} label={GRUPOS_DRE[grupo] || grupo}>
+                  {contas.map((a) => (
+                    <option key={a.id} value={a.id}>
+                      {a.codigo ? `${a.codigo} — ` : ''}{a.nome}
+                    </option>
+                  ))}
+                </optgroup>
+              ))}
+            </Select>
+
+            <Select
+              value={costCenterFilter}
+              onChange={(e) => onFilterCostCenter(e.target.value)}
+              className="w-[180px] h-8 text-xs"
+              aria-label="Filtro de centro de custo"
+            >
+              <option value="">Centro de custo: Todos</option>
+              <option value="__NONE__">Sem centro de custo</option>
+              {costCentersList.map((cc) => (
+                <option key={cc.id} value={cc.id}>
+                  {cc.nome}
+                </option>
+              ))}
+            </Select>
+
             {receita && (
               <Select
                 value={nfseFilter}
@@ -691,6 +789,18 @@ export default function Transactions({ tipo }) {
               <option value="PARCELADO">Parcelados</option>
               <option value="UNICO">Lançamentos únicos</option>
             </Select>
+
+            {hasActiveFilters && (
+              <button
+                type="button"
+                onClick={clearAllFilters}
+                className="inline-flex items-center gap-1 h-8 px-2.5 rounded-lg border border-[var(--line)] bg-[var(--surface)] text-xs font-semibold text-[var(--muted)] hover:text-[var(--bad)] hover:border-[var(--bad)]/40 transition"
+                title="Limpar todos os filtros"
+              >
+                <X className="w-3.5 h-3.5" />
+                Limpar filtros
+              </button>
+            )}
           </div>
         </div>
       </div>

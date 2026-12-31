@@ -14,6 +14,7 @@ const transactions = require('../services/transactions');
 const contracts = require('../services/contracts');
 const proposals = require('../services/proposals');
 const proposalAi = require('../services/proposalAi');
+const cfoAi = require('../services/cfoAi');
 const uploadMem = multer({ storage: multer.memoryStorage(), limits: { fileSize: 20 * 1024 * 1024 } });
 const team = require('../services/team');
 const cashGoals = require('../services/cashGoals');
@@ -312,8 +313,12 @@ function createBizRouter() {
   r.post('/cash-goals/:id/entries', finWrite, ah(async (req, res) => res.status(201).json(await cashGoals.addEntry(req.ctx, req.params.id, req.body || {}))));
   r.delete('/cash-goals/entries/:entryId', finWrite, ah(async (req, res) => res.json(await cashGoals.deleteEntry(req.ctx, req.params.entryId))));
 
-  // Relatórios
+  // Consultor CFO IA (especialista em finanças empresariais)
   const rep = requirePerm('relatorios:read');
+  r.get('/ai/cfo/summary', rep, ah(async (req, res) => res.json(await cfoAi.getSummary(req.ctx))));
+  r.post('/ai/cfo/chat', rep, ah(async (req, res) => res.json(await cfoAi.chat(req.ctx, req.body || {}))));
+
+  // Relatórios
   r.get('/reports/dashboard', rep, ah(async (req, res) => res.json(await reports.dashboard(req.ctx, req.query))));
   r.get('/reports/cobrancas-situacao', rep, ah(async (req, res) => res.json(await reports.situacaoCobrancas(req.ctx, req.query))));
   r.get('/reports/dre', rep, ah(async (req, res) => res.json(await reports.dre(req.ctx, req.query))));

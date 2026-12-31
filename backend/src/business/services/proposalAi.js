@@ -243,4 +243,4 @@ async function transcribeAudioChunk(ctx, audioFile) {
   return { text };
 }
 
-module.exports = { generateFromInput, transcribeAudioChunk, getOpenAIStatus, setCompanyOpenAIKey };
+module.exports = { generateFromInput, transcribeAudioChunk, getOpenAIStatus, setCompanyOpenAIKey, getOpenAIClient };

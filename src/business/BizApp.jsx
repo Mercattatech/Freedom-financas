@@ -13,6 +13,7 @@ import { ContractList, ContractDetail } from './pages/Contracts';
 import Reports from './pages/Reports';
 import Team from './pages/Team';
 import CashGoals from './pages/CashGoals';
+import CfoAdvisor from './pages/CfoAdvisor';
 import Settings from './pages/Settings';
 import { Loading, ErrorBox } from './components/ui';
 
@@ -51,6 +52,7 @@ function Shell() {
             <Route path="contratos" element={<ContractList />} />
             <Route path="contratos/:id" element={<ContractDetail />} />
             <Route path="relatorios" element={<Reports />} />
+            <Route path="consultor-ia" element={can('relatorios:read') ? <CfoAdvisor /> : <Navigate to="/empresas" replace />} />
             <Route path="equipe" element={<Team />} />
             <Route path="configuracoes" element={<Settings />} />
             <Route path="*" element={<Navigate to="/empresas" replace />} />
