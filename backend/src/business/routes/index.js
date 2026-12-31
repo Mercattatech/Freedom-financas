@@ -32,6 +32,7 @@ const { getUsdBrlRate } = require('../lib/indices');
 const { runDaily } = require('../jobs/daily');
 const { mcpHandler } = require('../mcp/server');
 const aiBridge = require('../services/aiBridge');
+const tutorialSeed = require('../services/tutorialSeed');
 
 const baseUrl = (req) => process.env.APP_URL || req.headers.origin || `${req.headers['x-forwarded-proto'] || req.protocol}://${req.get('host')}`;
 const clientIp = (req) => String(req.headers['x-forwarded-for'] || req.socket?.remoteAddress || '').split(',')[0].trim();
@@ -394,6 +395,9 @@ function createBizRouter() {
   }));
 
   // Chaves de API (MCP) e auditoria
+  r.post('/admin/seed-tutorial', requirePerm('config:write'), ah(async (req, res) => {
+    res.json(await tutorialSeed.run(req.ctx, req.body || req.query || {}));
+  }));
   r.get('/api-keys', requirePerm('config:write'), ah(async (req, res) => res.json(await apiKeys.list(req.ctx))));
   r.post('/api-keys', requirePerm('config:write'), ah(async (req, res) => res.status(201).json({ ...(await apiKeys.create(req.ctx, req.body || {})), mcp_url: `${baseUrl(req)}/api/biz/mcp` })));
   r.delete('/api-keys/:id', requirePerm('config:write'), ah(async (req, res) => res.json(await apiKeys.revoke(req.ctx, req.params.id))));
