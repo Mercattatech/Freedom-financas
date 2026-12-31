@@ -153,6 +153,38 @@ export default function CfoAdvisor() {
                 </div>
               </div>
 
+              {d.ciclo_financeiro && (
+                <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+                  <div className="rounded-xl border border-[var(--line)] bg-[var(--surface)] p-3.5">
+                    <p className="text-[11px] text-[var(--muted)]">PMR (Recebimento)</p>
+                    <p className="text-base font-extrabold num text-[var(--ink)] mt-0.5">{d.ciclo_financeiro.pmr?.dias} dias</p>
+                    <p className="text-[10.5px] text-[var(--muted)]">Entrada média: dia {d.ciclo_financeiro.pmr?.dia_medio_recebimento}</p>
+                  </div>
+                  <div className="rounded-xl border border-[var(--line)] bg-[var(--surface)] p-3.5">
+                    <p className="text-[11px] text-[var(--muted)]">PMP (Pagamento)</p>
+                    <p className="text-base font-extrabold num text-[var(--ink)] mt-0.5">{d.ciclo_financeiro.pmp?.dias} dias</p>
+                    <p className="text-[10.5px] text-[var(--muted)]">Ciclo: {d.ciclo_financeiro.ciclo_financeiro_dias > 0 ? `+${d.ciclo_financeiro.ciclo_financeiro_dias}d` : `${d.ciclo_financeiro.ciclo_financeiro_dias}d`}</p>
+                  </div>
+                  <div className="rounded-xl border border-indigo-500/30 bg-indigo-50/40 dark:bg-indigo-950/20 p-3.5">
+                    <p className="text-[11px] text-indigo-800 dark:text-indigo-300 font-semibold">Melhor dia p/ pagar</p>
+                    <p className="text-base font-extrabold num text-indigo-700 dark:text-indigo-300 mt-0.5">Dia {d.ciclo_financeiro.melhor_dia_pagar}</p>
+                    <p className="text-[10.5px] text-[var(--muted)]">Cobrar até dia {d.ciclo_financeiro.melhor_dia_receber}</p>
+                  </div>
+                  <div className={cx(
+                    'rounded-xl border p-3.5',
+                    d.ciclo_financeiro.prolabore?.pode_retirar_total
+                      ? 'border-emerald-500/30 bg-emerald-50/40 dark:bg-emerald-950/20'
+                      : 'border-amber-500/30 bg-amber-50/40 dark:bg-amber-950/20',
+                  )}>
+                    <p className="text-[11px] text-[var(--ink-2)] font-semibold">Pró-labore (fim do mês)</p>
+                    <p className="text-base font-extrabold num text-[var(--ink)] mt-0.5">Dia {d.ciclo_financeiro.prolabore?.melhor_janela}</p>
+                    <p className="text-[10.5px] text-[var(--muted)]">
+                      {d.ciclo_financeiro.prolabore?.pode_retirar_total ? '100% coberto' : `${pct(d.ciclo_financeiro.prolabore?.cobertura_percent)} coberto`} · {money(d.ciclo_financeiro.prolabore?.valor_mensal_medio)}
+                    </p>
+                  </div>
+                </div>
+              )}
+
               <div className="grid lg:grid-cols-2 gap-4">
                 {/* Maiores despesas por classificação */}
                 <section className="rounded-xl border border-[var(--line)] bg-[var(--surface)] p-4 space-y-2.5">

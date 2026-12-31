@@ -22,6 +22,39 @@ function Tip({ active, payload, label, labelFmt = (l) => l }) {
 
 const legendFmt = (v) => <span style={{ color: 'var(--ink-2)', fontSize: 12.5 }}>{v}</span>;
 
+export function CashCycleChart({ data, melhorDiaPagar, melhorDiaProlabore = 28, height = 200 }) {
+  if (!Array.isArray(data) || !data.length) return null;
+  return (
+    <ResponsiveContainer width="100%" height={height}>
+      <ComposedChart data={data} margin={{ top: 10, right: 12, left: 4, bottom: 0 }}>
+        <CartesianGrid vertical={false} stroke={C.grid} />
+        <XAxis dataKey="dia" {...axisProps} tickFormatter={(d) => `${d}`} interval={2} />
+        <YAxis {...axisProps} tickFormatter={moneyShort} width={68} />
+        <Tooltip content={<Tip labelFmt={(d) => `Dia ${d} do mês`} />} />
+        <Legend formatter={legendFmt} />
+        <Bar dataKey="acum_compromissos" name="Compromissos acum." fill="var(--out)" fillOpacity={0.25} radius={[2, 2, 0, 0]} />
+        <Line type="monotone" dataKey="acum_entradas" name="Entradas acum." stroke="var(--in)" strokeWidth={2.5} dot={false} />
+        {melhorDiaPagar && (
+          <ReferenceLine
+            x={melhorDiaPagar}
+            stroke="var(--result)"
+            strokeWidth={2}
+            strokeDasharray="4 3"
+            label={{ value: `Pagar dia ${melhorDiaPagar}`, position: 'top', fill: 'var(--result)', fontSize: 11, fontWeight: 700 }}
+          />
+        )}
+        <ReferenceLine
+          x={melhorDiaProlabore}
+          stroke="#10B981"
+          strokeWidth={2}
+          strokeDasharray="3 3"
+          label={{ value: 'Pró-labore', position: 'insideTopRight', fill: '#059669', fontSize: 10.5, fontWeight: 700 }}
+        />
+      </ComposedChart>
+    </ResponsiveContainer>
+  );
+}
+
 export function TrendChart({ data, height = 280 }) {
   const rows = data.map((d) => ({ ...d, despesasNeg: d.despesas }));
   return (

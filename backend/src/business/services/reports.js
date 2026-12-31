@@ -1033,4 +1033,206 @@ async function clientsRanking(ctx, { limit = 15 } = {}) {
   };
 }
 
-module.exports = { dre, contractsMargin, clientsMargin, agencyMargin, cashflow, aging, dashboard, bankBalances, subscriptionMetrics, situacaoCobrancas, clientsRanking };
+const isProlaboreTx = (t) => /pr[oó][\s-]?labore/i.test(`${t?.account?.nome || ''} ${t?.descricao || ''}`);
+
+const clamp = (v, min, max) => Math.max(min, Math.min(max, v));
+const diffDays = (a, b) => Math.round((toDate(b) - toDate(a)) / 86400000);
+
+function weightedAvg(rows, valueFn, metricFn) {
+  let wSum = 0;
+  let total = 0;
+  for (const r of rows) {
+    const w = Math.max(0, num(valueFn(r)));
+    const m = metricFn(r);
+    if (!Number.isFinite(m) || w <= 0) continue;
+    wSum += w;
+    total += w * m;
+  }
+  return wSum > 0 ? round2(total / wSum) : 0;
+}
+
+/**
+ * Ciclo Financeiro & Capital de Giro:
+ * - PMR (Prazo Médio de Recebimento) + dia médio de entrada + desvio em relação ao vencimento
+ * - PMP (Prazo Médio de Pagamento) + dia médio de saída (excluindo pró-labore)
+ * - Melhor dia de vencimento para honrar 100% dos compromissos e retirar o pró-labore integral no fim do mês
+ */
+async function cashCycle(ctx, { meses = 6 } = {}) {
+  const nMeses = clamp(parseInt(meses, 10) || 6, 1, 12);
+  const hoje = today();
+  const de = startOfMonth(addMonths(hoje, -(nMeses - 1)));
+
+  // Janela estritamente fechada/atual (lte: hoje) para nunca misturar recorrências futuras
+  const txs = await prisma.bizTransaction.findMany({
+    where: {
+      company_id: ctx.companyId,
+      status: { not: 'CANCELADO' },
+      OR: [
+        { data_pagamento: { gte: de, lte: hoje } },
+        { vencimento: { gte: de, lte: hoje } },
+      ],
+    },
+    select: {
+      tipo: true,
+      valor: true,
+      valor_pago: true,
+      taxa: true,
+      vencimento: true,
+      competencia: true,
+      data_pagamento: true,
+      status: true,
+      descricao: true,
+      account: { select: { nome: true, grupo_dre: true } },
+    },
+  });
+
+  const recPagas = txs.filter((t) => t.tipo === 'RECEITA' && t.status === 'PAGO' && t.data_pagamento && toDate(t.data_pagamento) >= de && toDate(t.data_pagamento) <= hoje);
+  const recFallback = txs.filter((t) => t.tipo === 'RECEITA' && toDate(t.vencimento) >= de && toDate(t.vencimento) <= hoje);
+  const recBase = recPagas.length > 0 ? recPagas : recFallback;
+  const recUsaReal = recPagas.length > 0;
+
+  const despPagas = txs.filter((t) => t.tipo === 'DESPESA' && !isProlaboreTx(t) && t.status === 'PAGO' && t.data_pagamento && toDate(t.data_pagamento) >= de && toDate(t.data_pagamento) <= hoje);
+  const despFallback = txs.filter((t) => t.tipo === 'DESPESA' && !isProlaboreTx(t) && toDate(t.vencimento) >= de && toDate(t.vencimento) <= hoje);
+  const despBase = despPagas.length > 0 ? despPagas : despFallback;
+  const despUsaReal = despPagas.length > 0;
+
+  const prolaboreTxs = txs.filter((t) => t.tipo === 'DESPESA' && isProlaboreTx(t) && toDate(t.vencimento) >= de && toDate(t.vencimento) <= hoje);
+
+  const recVal = (t) => (recUsaReal ? Math.max(0, num(t.valor_pago) - num(t.taxa)) : num(t.valor));
+  const recRefDate = (t) => toDate(recUsaReal ? t.data_pagamento : t.vencimento);
+  const despVal = (t) => (despUsaReal ? num(t.valor_pago) : num(t.valor));
+  const despRefDate = (t) => toDate(despUsaReal ? t.data_pagamento : t.vencimento);
+
+  const pmrDias = weightedAvg(recBase, recVal, (t) => {
+    const startRef = t.competencia ? startOfMonth(t.competencia) : startOfMonth(t.vencimento);
+    return clamp(diffDays(startRef, recRefDate(t)), 0, 90);
+  });
+  const diaMedioRec = clamp(Math.round(weightedAvg(recBase, recVal, (t) => recRefDate(t).getUTCDate())), 1, 31) || 1;
+  const atrasoMedioRec = recUsaReal
+    ? weightedAvg(recBase, recVal, (t) => clamp(diffDays(t.vencimento, t.data_pagamento), -30, 90))
+    : 0;
+
+  const pmpDias = weightedAvg(despBase, despVal, (t) => {
+    const startRef = t.competencia ? startOfMonth(t.competencia) : startOfMonth(t.vencimento);
+    return clamp(diffDays(startRef, despRefDate(t)), 0, 90);
+  });
+  const diaMedioPag = clamp(Math.round(weightedAvg(despBase, despVal, (t) => despRefDate(t).getUTCDate())), 1, 31) || 1;
+
+  const cicloDias = round2(pmrDias - pmpDias);
+  let statusCiclo = 'FAVORAVEL';
+  if (cicloDias > 5) statusCiclo = 'DESFAVORAVEL';
+  else if (cicloDias > 0) statusCiclo = 'EQUILIBRADO';
+
+  // Meses efetivos presentes na amostra
+  const mesesSet = new Set();
+  for (const t of [...recBase, ...despFallback]) {
+    const d = toDate(t.tipo === 'RECEITA' ? recRefDate(t) : t.vencimento);
+    if (d) mesesSet.add(ym(d));
+  }
+  const mesesBase = Math.max(1, mesesSet.size);
+
+  // Curva intra-mensal (dias 1..31): entradas reais vs compromissos operacionais por vencimento
+  const entDia = Array(32).fill(0);
+  const compDia = Array(32).fill(0);
+  for (const t of recBase) {
+    const day = clamp(recRefDate(t).getUTCDate(), 1, 31);
+    entDia[day] += recVal(t) / mesesBase;
+  }
+  for (const t of despFallback) {
+    const day = clamp(toDate(t.vencimento).getUTCDate(), 1, 31);
+    compDia[day] += num(t.valor) / mesesBase;
+  }
+
+  const totalEntMes = round2(entDia.reduce((s, v) => s + v, 0));
+  const totalCompMes = round2(compDia.reduce((s, v) => s + v, 0));
+  const prolaboreMensalMedio = round2(sum(prolaboreTxs, (t) => t.valor) / mesesBase);
+  const sobraAposComp = round2(totalEntMes - totalCompMes);
+  const sobraAposProlabore = round2(sobraAposComp - prolaboreMensalMedio);
+  const coberturaProlaborePct = prolaboreMensalMedio > 0
+    ? round2(Math.min(200, pct(Math.max(0, sobraAposComp), prolaboreMensalMedio)))
+    : 100;
+
+  let acumEnt = 0;
+  let acumComp = 0;
+  let diaCobertura100 = null;
+  let diaPct90 = null;
+  const curvaDiaria = [];
+
+  for (let d = 1; d <= 31; d += 1) {
+    acumEnt = round2(acumEnt + entDia[d]);
+    acumComp = round2(acumComp + compDia[d]);
+    const pctEntAcum = totalEntMes > 0 ? round2(pct(acumEnt, totalEntMes)) : 0;
+    const cobCompPct = totalCompMes > 0 ? round2(Math.min(100, pct(acumEnt, totalCompMes))) : 100;
+    if (diaCobertura100 === null && totalCompMes > 0 && acumEnt >= totalCompMes) diaCobertura100 = d;
+    if (diaPct90 === null && totalEntMes > 0 && pctEntAcum >= 90) diaPct90 = d;
+    curvaDiaria.push({
+      dia: d,
+      entradas: round2(entDia[d]),
+      compromissos: round2(compDia[d]),
+      acum_entradas: acumEnt,
+      acum_compromissos: acumComp,
+      pct_entradas_acum: pctEntAcum,
+      cobertura_compromissos_pct: cobCompPct,
+    });
+  }
+
+  const cobre100 = totalCompMes === 0 || (totalEntMes >= totalCompMes && diaCobertura100 !== null);
+  const melhorDiaPagar = cobre100 && diaCobertura100 !== null
+    ? clamp(diaCobertura100 + 2, 5, 25)
+    : clamp(diaPct90 || 20, 15, 25);
+
+  const coberturaNoMelhorDiaPct = curvaDiaria[melhorDiaPagar - 1]?.cobertura_compromissos_pct ?? 0;
+  const melhorDiaReceber = clamp(
+    melhorDiaPagar - Math.max(4, Math.ceil(Math.max(0, atrasoMedioRec) + 3)),
+    1,
+    10,
+  );
+  const podeRetirarProlaboreTotal = totalEntMes >= totalCompMes && sobraAposComp >= prolaboreMensalMedio;
+  const melhorDiaProlabore = 28;
+
+  const recomendacaoResumo = cobre100
+    ? `Concentrar pagamentos operacionais por volta do dia ${melhorDiaPagar} garante 100% de cobertura pelos recebimentos acumulados (margem de +2 dias). Cobre novos clientes até o dia ${melhorDiaReceber} e faça a retirada integral do pró-labore entre os dias 28 e 30.`
+    : `As entradas médias (${round2(totalEntMes).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}) estão abaixo dos compromissos operacionais (${round2(totalCompMes).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}). Concentre vencimentos após o dia ${melhorDiaPagar} (${coberturaNoMelhorDiaPct}% coberto) e reforce receita/cobrança antes de retirar o pró-labore integral.`;
+
+  return {
+    periodo: { de: ymd(de), ate: ymd(hoje), meses_solicitados: nMeses, meses_base: mesesBase },
+    pmr: {
+      dias: pmrDias,
+      dia_medio_recebimento: diaMedioRec,
+      atraso_medio_dias: atrasoMedioRec,
+      amostra: recBase.length,
+      base_realizada: recUsaReal,
+    },
+    pmp: {
+      dias: pmpDias,
+      dia_medio_pagamento: diaMedioPag,
+      amostra: despBase.length,
+      base_realizada: despUsaReal,
+    },
+    ciclo_financeiro_dias: cicloDias,
+    status_ciclo: statusCiclo,
+    melhor_dia_pagar: melhorDiaPagar,
+    melhor_dia_receber: melhorDiaReceber,
+    melhor_dia_prolabore: melhorDiaProlabore,
+    cobre_100_compromissos: cobre100,
+    cobertura_no_melhor_dia_pct: coberturaNoMelhorDiaPct,
+    medias_mensais: {
+      entradas: totalEntMes,
+      compromissos_operacionais: totalCompMes,
+      sobra_apos_compromissos: sobraAposComp,
+      prolabore: prolaboreMensalMedio,
+      sobra_apos_prolabore: sobraAposProlabore,
+    },
+    prolabore: {
+      valor_mensal_medio: prolaboreMensalMedio,
+      melhor_janela: '28 a 30',
+      cobertura_percent: coberturaProlaborePct,
+      pode_retirar_total: podeRetirarProlaboreTotal,
+      sobra_apos_retirada: sobraAposProlabore,
+    },
+    recomendacao_resumo: recomendacaoResumo,
+    curva_diaria: curvaDiaria,
+  };
+}
+
+module.exports = { dre, contractsMargin, clientsMargin, agencyMargin, cashflow, cashCycle, aging, dashboard, bankBalances, subscriptionMetrics, situacaoCobrancas, clientsRanking };

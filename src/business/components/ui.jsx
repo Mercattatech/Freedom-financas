@@ -248,6 +248,26 @@ export const METRIC_HELP = {
     text: 'Mede a eficiência operacional do negócio (geração de caixa da operação antes de juros, impostos sobre o lucro e depreciação).',
     formula: '(EBITDA ÷ Receita líquida) × 100.',
   },
+  pmr: {
+    title: 'PMR — Prazo Médio de Recebimento',
+    text: 'Quantos dias, em média, o dinheiro dos seus clientes leva para efetivamente cair no caixa desde o início da competência/faturamento.',
+    formula: 'Média ponderada pelo valor de (Data de recebimento − Início da competência), limitada a 0–90 dias nos últimos 6 meses.',
+  },
+  pmp: {
+    title: 'PMP — Prazo Médio de Pagamento',
+    text: 'Quantos dias, em média, sua empresa leva para pagar fornecedores e despesas operacionais (sem incluir pró-labore).',
+    formula: 'Média ponderada pelo valor de (Data de pagamento − Início da competência), limitada a 0–90 dias nos últimos 6 meses.',
+  },
+  ciclo_financeiro: {
+    title: 'Ciclo Financeiro (Gap de Caixa)',
+    text: 'Mostra se você recebe antes de pagar (ciclo favorável ≤ 0) ou se paga antes de receber (exigindo capital de giro).',
+    formula: 'Ciclo Financeiro = PMR − PMP.',
+  },
+  melhor_dia_vencimento: {
+    title: 'Melhor dia de vencimento & Pró-labore',
+    text: 'Dia ideal do mês para concentrar os vencimentos das contas operacionais, garantindo 100% de cobertura pelos recebimentos acumulados e sobra no fim do mês para a retirada integral do pró-labore.',
+    formula: 'Primeiro dia do mês em que Entradas acumuladas ≥ 100% dos Compromissos operacionais + 2 dias de margem de segurança. Pró-labore: janela 28 a 30.',
+  },
   margem_liquida: {
     title: 'Margem líquida (%)',
     text: 'Quanto sobra de lucro final a cada R$ 100 faturados após pagar absolutamente tudo.',

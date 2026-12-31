@@ -360,6 +360,7 @@ function createBizRouter() {
   r.get('/reports/clients-ranking', rep, ah(async (req, res) => res.json(await reports.clientsRanking(req.ctx, { limit: Number(req.query.limit) || 15 }))));
   r.get('/reports/agency-margin', rep, ah(async (req, res) => res.json(await reports.agencyMargin(req.ctx, req.query))));
   r.get('/reports/cashflow', rep, ah(async (req, res) => res.json(await reports.cashflow(req.ctx, { ...req.query, incluir_vencidos: req.query.incluir_vencidos === 'true' }))));
+  r.get('/reports/cash-cycle', rep, ah(async (req, res) => res.json(await reports.cashCycle(req.ctx, { meses: Number(req.query.meses) || 6 }))));
   r.get('/reports/aging', rep, ah(async (req, res) => res.json(await reports.aging(req.ctx, req.query))));
   r.get('/reports/balances', rep, ah(async (req, res) => res.json(await reports.bankBalances(req.ctx))));
 

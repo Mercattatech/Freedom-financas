@@ -1060,6 +1060,12 @@ const { TOOLS: BASE_TOOLS } = (() => {
     },
   },
   {
+    name: 'ciclo_financeiro', perm: 'relatorios:read',
+    description: 'Calcula PMR (prazo médio de recebimento), PMP (prazo médio de pagamento), ciclo financeiro (PMR−PMP), melhor dia de vencimento para honrar 100% dos compromissos e capacidade de retirada total do pró-labore no fim do mês.',
+    schema: { meses: z.number().int().min(1).max(12).optional().describe('Janela histórica em meses (padrão 6)') },
+    handler: (ctx, a) => reports.cashCycle(ctx, { meses: a.meses || 6 }),
+  },
+  {
     name: 'consultar_auditoria', perm: 'config:write',
     description: 'Consulta os registros recentes de auditoria da empresa (ações de usuários, sistema e MCP).',
     schema: {

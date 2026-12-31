@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import { AlertTriangle, TrendingUp, Package, CalendarClock, FileSignature, Wallet, RefreshCw, Settings, Trophy, Eye, EyeOff } from 'lucide-react';
 import { useBizQuery } from '../BizContext';
 import { PageHeader, Panel, MonthPicker, Kpi, InfoTip, Loading, ErrorBox, MarginRuler, Money, cx } from '../components/ui';
-import { TrendChart, Waterfall } from '../components/Charts';
+import { TrendChart, Waterfall, CashCycleChart } from '../components/Charts';
 import SituacaoCobrancas from '../components/SituacaoCobrancas';
 import { money, pct, currentYm, monthLong, date } from '../format';
 
@@ -11,6 +11,7 @@ export default function Dashboard() {
   const [mes, setMes] = useState(currentYm());
   const dash = useBizQuery('/reports/dashboard', { ref: mes });
   const ag = useBizQuery('/reports/agency-margin', { from: mes });
+  const cycle = useBizQuery('/reports/cash-cycle', { meses: 6 });
   const asaasBal = useBizQuery('/company/asaas/balance', {}, { staleTime: 30_000 });
   if (dash.isLoading || ag.isLoading) return <Loading />;
   if (dash.error) return <ErrorBox error={dash.error} />;
@@ -130,6 +131,13 @@ export default function Dashboard() {
         ].map((k, i) => <div key={i} className="px-5 py-4">{k}</div>)}
       </div>
 
+      {/* Ciclo Financeiro: PMR, PMP, Melhor Dia de Vencimento e Retirada do Pró-labore */}
+      {cycle.data && (
+        <div className="mb-5">
+          <CashCyclePanel data={cycle.data} />
+        </div>
+      )}
+
       <div className="grid xl:grid-cols-[1fr_380px] gap-5 mb-5">
         <Panel title="Últimos 12 meses">
           <TrendChart data={d.serie_12m} />
@@ -155,6 +163,115 @@ export default function Dashboard() {
         <TopClientsRankingCard />
       </div>
     </>
+  );
+}
+
+function CashCyclePanel({ data }) {
+  const { pmr, pmp, ciclo_financeiro_dias: ciclo, status_ciclo: status, melhor_dia_pagar: diaPagar, melhor_dia_receber: diaReceber, prolabore, medias_mensais: mm, cobre_100_compromissos: cobre100, cobertura_no_melhor_dia_pct: cobPct, recomendacao_resumo: resumo, curva_diaria: curva, periodo } = data;
+
+  const badgeCiclo = {
+    FAVORAVEL: { label: 'Favorável (recebe antes)', cls: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300' },
+    EQUILIBRADO: { label: 'Equilibrado', cls: 'bg-amber-500/15 text-amber-700 dark:text-amber-300' },
+    DESFAVORAVEL: { label: 'Capital de giro (paga antes)', cls: 'bg-red-500/15 text-red-700 dark:text-red-300' },
+  }[status] || { label: 'Equilibrado', cls: 'bg-slate-500/15 text-slate-700 dark:text-slate-300' };
+
+  return (
+    <Panel
+      title="Ciclo financeiro, prazos e melhor dia de vencimento"
+      action={
+        <span className="text-xs text-[var(--muted)] font-medium">
+          Base: últimos {periodo?.meses_base || 1} {periodo?.meses_base === 1 ? 'mês' : 'meses'}
+        </span>
+      }
+    >
+      <div className="space-y-4">
+        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
+          {/* 1. PMR */}
+          <div className="rounded-xl border border-[var(--line)] bg-[var(--paper)] p-4">
+            <p className="text-xs font-semibold text-[var(--muted)] inline-flex items-center gap-1">
+              PMR — Recebimento <InfoTip help="pmr" />
+            </p>
+            <p className="num text-2xl font-extrabold text-[var(--ink)] mt-1">{pmr.dias} dias</p>
+            <p className="text-xs text-[var(--muted)] mt-1">
+              Entrada média: <b className="text-[var(--ink)]">dia {pmr.dia_medio_recebimento}</b>
+              {' · '}
+              Desvio: <b className={pmr.atraso_medio_dias > 2 ? 'text-[var(--bad)]' : 'text-[var(--ink)]'}>
+                {pmr.atraso_medio_dias > 0 ? `+${pmr.atraso_medio_dias}d atraso` : pmr.atraso_medio_dias < 0 ? `${pmr.atraso_medio_dias}d antes` : 'em dia'}
+              </b>
+            </p>
+          </div>
+
+          {/* 2. PMP + Ciclo */}
+          <div className="rounded-xl border border-[var(--line)] bg-[var(--paper)] p-4">
+            <div className="flex items-start justify-between gap-2">
+              <p className="text-xs font-semibold text-[var(--muted)] inline-flex items-center gap-1">
+                PMP — Pagamento <InfoTip help="pmp" />
+              </p>
+              <span className={cx('text-[10px] font-bold px-2 py-0.5 rounded-full whitespace-nowrap', badgeCiclo.cls)} title="Ciclo financeiro = PMR − PMP">
+                {ciclo > 0 ? `+${ciclo}d` : `${ciclo}d`}
+              </span>
+            </div>
+            <p className="num text-2xl font-extrabold text-[var(--ink)] mt-1">{pmp.dias} dias</p>
+            <p className="text-xs text-[var(--muted)] mt-1 inline-flex items-center gap-1 flex-wrap">
+              Saída média: <b className="text-[var(--ink)]">dia {pmp.dia_medio_pagamento}</b> · Ciclo <InfoTip help="ciclo_financeiro" />: <b className="text-[var(--ink)]">{badgeCiclo.label}</b>
+            </p>
+          </div>
+
+          {/* 3. Melhor dia de vencimento */}
+          <div className="rounded-xl border border-indigo-500/30 bg-indigo-50/40 dark:bg-indigo-950/20 p-4">
+            <p className="text-xs font-semibold text-indigo-800 dark:text-indigo-300 inline-flex items-center gap-1">
+              Melhor dia p/ pagar contas <InfoTip help="melhor_dia_vencimento" />
+            </p>
+            <p className="num text-2xl font-extrabold text-indigo-700 dark:text-indigo-300 mt-1">Dia {diaPagar}</p>
+            <p className="text-xs text-[var(--muted)] mt-1">
+              {cobre100 ? <b className="text-emerald-700 dark:text-emerald-400">100% coberto</b> : <b className="text-amber-700 dark:text-amber-400">{pct(cobPct)} coberto</b>}
+              {' · '}Cobrar clientes até <b className="text-[var(--ink)]">dia {diaReceber}</b>
+            </p>
+          </div>
+
+          {/* 4. Retirada do Pró-labore */}
+          <div className={cx(
+            'rounded-xl border p-4',
+            prolabore.pode_retirar_total
+              ? 'border-emerald-500/30 bg-emerald-50/40 dark:bg-emerald-950/20'
+              : 'border-amber-500/30 bg-amber-50/40 dark:bg-amber-950/20',
+          )}>
+            <div className="flex items-start justify-between gap-2">
+              <p className="text-xs font-semibold text-[var(--ink-2)]">Retirada do pró-labore</p>
+              <span className={cx(
+                'text-[10px] font-bold px-2 py-0.5 rounded-full whitespace-nowrap',
+                prolabore.pode_retirar_total ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300' : 'bg-amber-500/15 text-amber-700 dark:text-amber-300',
+              )}>
+                {prolabore.pode_retirar_total ? '100% coberto' : `${pct(prolabore.cobertura_percent)} coberto`}
+              </span>
+            </div>
+            <p className="num text-2xl font-extrabold text-[var(--ink)] mt-1">Dia {prolabore.melhor_janela}</p>
+            <p className="text-xs text-[var(--muted)] mt-1">
+              Pró-labore: <b className="text-[var(--ink)] num">{money(prolabore.valor_mensal_medio)}</b>
+              {' · '}Sobra: <b className={cx('num', prolabore.sobra_apos_retirada < 0 ? 'text-[var(--bad)]' : 'text-emerald-700 dark:text-emerald-400')}>{money(prolabore.sobra_apos_retirada)}</b>
+            </p>
+          </div>
+        </div>
+
+        <p className="text-xs text-[var(--ink-2)] bg-[var(--paper)] border border-[var(--line)] rounded-lg px-3.5 py-2.5 leading-relaxed">
+          <b>Recomendação:</b> {resumo}
+          {mm && (
+            <span className="text-[var(--muted)]">
+              {' '}(Média mensal: entradas {money(mm.entradas)} · compromissos operacionais {money(mm.compromissos_operacionais)}.)
+            </span>
+          )}
+        </p>
+
+        {curva?.length > 0 && (
+          <div>
+            <p className="text-[11px] font-semibold text-[var(--muted)] mb-1">
+              Curva acumulada dentro do mês (dias 1 a 31): entradas recebidas × compromissos operacionais
+            </p>
+            <CashCycleChart data={curva} melhorDiaPagar={diaPagar} melhorDiaProlabore={28} height={190} />
+          </div>
+        )}
+      </div>
+    </Panel>
   );
 }
 
